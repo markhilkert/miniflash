@@ -145,32 +145,52 @@ class HandlerTests(unittest.TestCase):
                 {'id': 'second', 'front': 'What is 1 + 2?', 'back': '3'},
             ],
         }
-        with TemporaryDirectory(dir=ROOT) as directory:
+        with TemporaryDirectory() as directory:
             fixture = Path(directory)
             deck_root = fixture / 'app'
             deck_root.mkdir()
             (deck_root / 'example_cards.json').write_text(json.dumps(deck), encoding='utf-8')
             study_server = SimpleNamespace(server_port=8765, study_data_dir=fixture / 'study')
 
-            def next_due():
-                handler = self.get('/api/srs/next', server=study_server)
+            def next_due(server=study_server):
+                handler = self.get('/api/srs/next', server=server)
                 fallback = {'status': getattr(handler, 'status', None)}
                 response = getattr(handler, 'response', fallback)
                 self.assertEqual(response['status'], 200, 'The study endpoint should return the next due card')
                 return response['data']
 
+            def send_review(payload, server=study_server):
+                return self.post(payload, path='/api/srs/reviews', origin='http://localhost:8765', server=server)
+
             with patch('server.ROOT', deck_root):
                 current = next_due()
                 self.assertEqual(current['card']['id'], 'first')
-                review = self.post({
+                other_client = next_due()
+                self.assertEqual(other_client, current)
+                payload = {
                     'deck_id': deck['deck_id'],
                     'card_id': current['card']['id'],
                     'rating': 'easy',
                     'request_id': 'synthetic-review-1',
                     'revision': current['revision'],
-                }, path='/api/srs/reviews', origin='http://localhost:8765', server=study_server)
+                }
+                review = send_review(payload)
                 self.assertEqual(review['status'], 200)
                 self.assertEqual(next_due()['card']['id'], 'second')
+
+                reopened = SimpleNamespace(server_port=8765, study_data_dir=study_server.study_data_dir)
+                resumed = next_due(reopened)
+                self.assertEqual(resumed['card']['id'], 'second')
+                self.assertNotEqual(resumed['revision'], current['revision'])
+                self.assertEqual(send_review(payload, reopened), review)
+                self.assertEqual(send_review({**payload, 'rating': 'hard'}, reopened)['status'], 409)
+                stale = {**payload, 'card_id': resumed['card']['id'], 'request_id': 'synthetic-review-2',
+                         'revision': other_client['revision']}
+                self.assertEqual(send_review(stale, reopened)['status'], 409)
+                self.assertEqual(next_due(reopened), resumed)
+
+            self.assertEqual(self.get('/api/srs/next').status, 404)
+            self.assertEqual(self.post(payload, path='/api/srs/reviews', origin='http://localhost:8765')['status'], 404)
 
     def test_static_root_and_asset_routes(self):
         for path, marker in [('/', b'Flash Me'), ('/renderer-tests.html', b'Renderer verification'), ('/vendor/marked.js', b'Marked')]:

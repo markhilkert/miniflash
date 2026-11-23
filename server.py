@@ -9,6 +9,8 @@ import hashlib
 import io
 import json
 import luna
+import sqlite3
+from study import InvalidReview, StudyConflict, StudyQueue, database_path
 import sys
 import time
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -16,6 +18,13 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 MAX_IMPORT = 28 * 1024 * 1024
+MAX_REVIEW_BODY = 4096
+
+
+class RequestError(Exception):
+    def __init__(self, status, message):
+        super().__init__(message)
+        self.status = status
 
 
 def normalize_deck(data, name='Imported deck', *, positional_ids=False):
@@ -113,33 +122,36 @@ def import_deck(raw, filename):
     return normalize_deck({'deck': headers.get('deck') or Path(filename).stem, 'cards': cards}, positional_ids=True)
 
 
+def load_example_deck():
+    return normalize_deck(json.loads((ROOT / 'example_cards.json').read_text()))
+
+
 class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(ROOT / 'static'), **kwargs)
 
     def do_GET(self):
         if self.path == '/api/example':
-            self.respond(200, normalize_deck(json.loads((ROOT / 'example_cards.json').read_text())))
+            self.respond(200, load_example_deck())
+        elif self.path == '/api/srs/next' and getattr(self.server, 'study_data_dir', None) is not None:
+            self.handle_study_request()
         else:
             super().do_GET()
 
-    def check_answer(self):
+    def read_local_json(self, purpose, max_bytes):
         port = self.server.server_port
         hosts = {'localhost', '127.0.0.1'} if port == 80 else set()
         hosts.update(f'{host}:{port}' for host in ('localhost', '127.0.0.1'))
         host = self.headers.get('Host')
         if (self.headers.get_all('Host') != [host] or host not in hosts
                 or self.headers.get_all('Origin') != [f'http://{host}']):
-            self.respond(403, {'error': 'Use the current local Flash Me origin.'})
-            return
+            raise RequestError(403, 'Use the current local Flash Me origin.')
         if self.headers.get_content_type() != 'application/json' or len(self.headers.get_all('Content-Type', [])) != 1:
-            self.respond(415, {'error': 'Use application/json.'})
-            return
+            raise RequestError(415, 'Use application/json.')
         lengths = self.headers.get_all('Content-Length', [])
         if ('Transfer-Encoding' in self.headers or len(lengths) != 1 or not lengths[0].isascii()
-                or not lengths[0].isdigit() or len(lengths[0]) > 5 or not 0 < int(lengths[0]) <= luna.BODY_BYTES):
-            self.respond(413, {'error': 'Invalid check request length.'})
-            return
+                or not lengths[0].isdigit() or len(lengths[0]) > 5 or not 0 < int(lengths[0]) <= max_bytes):
+            raise RequestError(413, f'Invalid {purpose} request length.')
         try:
             length = int(lengths[0])
             deadline = time.monotonic() + 5
@@ -153,20 +165,48 @@ class Handler(SimpleHTTPRequestHandler):
                 if not chunk:
                     raise ValueError
                 raw.extend(chunk)
-            fields = json.loads(raw.decode('utf-8'), object_pairs_hook=luna.unique_object)
+            return json.loads(raw.decode('utf-8'), object_pairs_hook=luna.unique_object)
+        except TimeoutError:
+            raise RequestError(408, f'Timed out reading the {purpose} request.') from None
+        except (ValueError, RecursionError):
+            raise RequestError(400, f'Invalid {purpose} request JSON.') from None
+
+    def check_answer(self):
+        try:
+            fields = self.read_local_json('check', luna.BODY_BYTES)
             result = luna.check_answer(fields)
+        except (RequestError, luna.CheckError) as error:
+            self.respond(error.status, {'error': str(error)})
         except TimeoutError:
             self.respond(408, {'error': 'Timed out reading the check request.'})
         except (ValueError, RecursionError):
             self.respond(400, {'error': 'Invalid check request JSON.'})
-        except luna.CheckError as error:
+        else:
+            self.respond(200, result)
+
+    def handle_study_request(self, *, review=False):
+        try:
+            payload = self.read_local_json('review', MAX_REVIEW_BODY) if review else None
+            database = database_path(self.server.study_data_dir, ROOT)
+            queue = StudyQueue(database, load_example_deck())
+            result = queue.record_review(payload) if review else queue.next_card()
+        except RequestError as error:
             self.respond(error.status, {'error': str(error)})
+        except InvalidReview as error:
+            self.respond(400, {'error': str(error)})
+        except StudyConflict as error:
+            self.respond(409, {'error': str(error)})
+        except (OSError, ValueError, sqlite3.Error):
+            self.respond(503, {'error': 'The bundled study queue is unavailable.'})
         else:
             self.respond(200, result)
 
     def do_POST(self):
         if self.path == '/api/check-answer':
             self.check_answer()
+            return
+        if self.path == '/api/srs/reviews' and getattr(self.server, 'study_data_dir', None) is not None:
+            self.handle_study_request(review=True)
             return
         if self.path != '/api/import':
             self.respond(404, {'error': 'Not found'})
@@ -205,12 +245,24 @@ class Handler(SimpleHTTPRequestHandler):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--port', type=int, default=8765)
+    parser.add_argument('--study-data-dir', type=Path, metavar='DIRECTORY',
+                        help='enable the one-pass synthetic study API with SQLite outside the repository '
+                             '(time-based scheduling is deferred)')
     args = parser.parse_args()
+    study_data_dir = None
+    if args.study_data_dir is not None:
+        try:
+            study_data_dir = database_path(args.study_data_dir, ROOT).parent
+        except ValueError as error:
+            parser.error(str(error))
+        except OSError:
+            parser.error('Cannot resolve the study data directory.')
     try:
         server = ThreadingHTTPServer(('127.0.0.1', args.port), Handler)
     except OSError as error:
         print(f'Cannot start Flash Me on port {args.port}: {error.strerror or error}. Choose another port with --port.', file=sys.stderr)
         sys.exit(1)
+    server.study_data_dir = study_data_dir
     with server:
         print(f'Flash Me → http://localhost:{server.server_port} (Ctrl+C to stop)', flush=True)
         try:
