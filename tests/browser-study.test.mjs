@@ -191,3 +191,144 @@ test('server study passes one real rating between independent Chrome profiles, w
     }
   }
 });
+
+test('server custom deck can be imported once, updated with stable IDs, and studied from a second Chrome profile', { timeout: 50000 }, async () => {
+  const module = process.env.FLASH_ME_PLAYWRIGHT_MODULE;
+  const executable = process.env.FLASH_ME_CHROME;
+  assert.ok(module && executable, 'Provide Playwright-core and Chrome as described in README.');
+  const { chromium } = await import(pathToFileURL(module).href);
+  const scratch = await mkdtemp(join(tmpdir(), 'flash-me-study-browser-'));
+  const data = join(scratch, 'study');
+  let browser;
+  let server;
+  try {
+    server = await start(data);
+    const origin = 'http://127.0.0.1:' + server.port;
+    browser = await chromium.launch({ executablePath: executable, headless: true,
+      chromiumSandbox: true, timeout: 10000, args: ['--disable-background-networking'] });
+    async function profile() {
+      const context = await browser.newContext({ serviceWorkers: 'block' });
+      await context.route('**/*', route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
+      const page = await context.newPage();
+      page.setDefaultTimeout(5000);
+      assert.equal((await page.goto(origin + '/')).status(), 200);
+      return { context, page };
+    }
+    const a = await profile();
+    const b = await profile();
+    const body = { deck: 'Synthetic server import QA', deck_id: 'qa-custom-1', cards: [
+      { id: 'a', front: 'QA custom first question', back: 'QA custom first answer' },
+      { id: 'b', front: 'QA custom second question', back: 'QA custom second answer' },
+    ] };
+    const added = { id: 'c', front: 'QA custom third question', back: 'QA custom third answer' };
+    const cram = { deck: 'Independent browser QA', deck_id: 'qa-separate-cram', cards: [
+      { id: 'local', front: 'Separate Cram question', back: 'Separate Cram answer' },
+    ] };
+    async function chooseFile(page, label, value) {
+      const button = page.getByRole('button', { name: label, exact: true });
+      await button.waitFor({ state: 'visible' });
+      const dialog = page.waitForEvent('filechooser');
+      await button.click();
+      await (await dialog).setFiles({ name: 'synthetic-qa.json', mimeType: 'application/json',
+        buffer: Buffer.from(JSON.stringify(value)) });
+    }
+    const state = page => page.evaluate(() => localStorage.getItem('flash-me-v1'));
+    await chooseFile(a.page, '+ Import', cram);
+    await visible(a.page, '#front', cram.cards[0].front);
+    await a.page.getByRole('button', { name: /Show answer/ }).click();
+    await a.page.getByRole('button', { name: /^Easy/ }).click();
+    await visible(a.page, '#message', 'rated Easy');
+    const before = await state(a.page);
+    assert.equal(await state(b.page), null);
+    for (const { page } of [a, b]) {
+      await page.getByRole('link', { name: 'Server study', exact: true }).click();
+      await page.waitForURL(origin + '/study');
+    }
+
+    async function importDeck(value, expected = 200) {
+      const button = a.page.getByRole('button', { name: 'Import server deck', exact: true });
+      await button.waitFor({ state: 'visible' });
+      const response = a.page.waitForResponse(result => new URL(result.url()).pathname === '/api/srs/decks' && result.request().method() === 'POST');
+      await chooseFile(a.page, 'Import server deck', value);
+      assert.equal((await response).status(), expected);
+    }
+    const pick = page => page.getByRole('combobox', { name: 'Study deck', exact: true });
+    const card = (page, value) => visible(page, '#study-question', value.front);
+    async function selectCustom(page) {
+      await pick(page).selectOption(body.deck_id);
+    }
+    async function rate(page, name) {
+      await page.getByRole('button', { name: 'Show answer', exact: true }).click();
+      const result = page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/reviews'));
+      await page.getByRole('button', { name, exact: true }).click();
+      return result;
+    }
+    async function snapshot(context) {
+      const response = await context.request.get(origin + '/api/srs/custom/next?deck_id=' + body.deck_id);
+      assert.equal(response.status(), 200);
+      return response.json();
+    }
+
+    await importDeck(body);
+    await selectCustom(a.page);
+    await card(a.page, body.cards[0]);
+    await b.page.reload();
+    await selectCustom(b.page);
+    await card(b.page, body.cards[0]);
+    assert.equal((await rate(a.page, 'Medium')).status(), 200);
+    await card(a.page, body.cards[1]);
+    await b.page.reload();
+    await selectCustom(b.page);
+    await card(b.page, body.cards[1]);
+    const beforeUpdate = await snapshot(b.context);
+
+    const update = { ...body, cards: [{ ...body.cards[0], tags: ['reviewed'] },
+      { ...body.cards[1], archived: true }, added] };
+    await importDeck(update);
+    await card(a.page, added);
+    const afterUpdate = await snapshot(a.context);
+    assert.equal(afterUpdate.card.id, 'c');
+    assert.ok(afterUpdate.revision > beforeUpdate.revision);
+    assert.equal((await rate(b.page, 'Wrong')).status(), 409);
+    await b.page.getByRole('button', { name: 'Refresh server card', exact: true }).click();
+    await card(b.page, added);
+    await importDeck(update);
+    assert.deepEqual(await snapshot(a.context), afterUpdate);
+
+    const omitArchive = { ...body, cards: [body.cards[1]] };
+    await importDeck(omitArchive);
+    assert.deepEqual(await snapshot(a.context), afterUpdate);
+    const port = server.port;
+    await server.stop();
+    server = await start(data, port);
+    await b.page.reload();
+    await selectCustom(b.page);
+    await card(b.page, added);
+    assert.deepEqual(await snapshot(b.context), afterUpdate);
+
+    const disallowed = { ...body, cards: [{ ...body.cards[0], back: 'Do not mutate rated content' }] };
+    await importDeck(disallowed, 409);
+    assert.deepEqual(await snapshot(b.context), afterUpdate);
+    const restore = { ...body, cards: [{ ...body.cards[1], archived: false }] };
+    await importDeck(restore);
+    await card(a.page, body.cards[1]);
+    assert.equal((await rate(a.page, 'Easy')).status(), 200);
+    await card(a.page, added);
+    assert.equal((await rate(a.page, 'Hard')).status(), 200);
+    await visible(a.page, '#study-status', /complete|no more/i);
+    const done = await snapshot(b.context);
+    assert.equal(done.card, null);
+
+    await a.page.getByRole('link', { name: 'Back to Cram', exact: true }).click();
+    await visible(a.page, '#deck-title', cram.deck);
+    assert.equal(await state(a.page), before);
+    assert.equal(await state(b.page), null);
+    console.log('One upload shared across profiles; rated card, metadata, archive omission, and next-card order survived updates/restart; restore and replay safe; Cram unchanged.');
+  } finally {
+    try { await browser?.close(); }
+    finally {
+      await server?.stop();
+      await rm(scratch, { recursive: true, force: true });
+    }
+  }
+});
