@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { customDeckInput, stableReference } from './custom-study-deck.ts';
 import { customStudyRepository } from './custom-study-sqlite.ts';
-import { admittedHost } from './local-http.ts';
+import { admittedOrigin } from './local-http.ts';
 import { maxReviewBytes, readReviewBody } from './study-http.ts';
 import { reviewFields, StudyConflict } from './study-queue.ts';
 import { parseNativeDeckJson } from './web-deck.ts';
@@ -39,9 +39,9 @@ export function registerCustomStudyRoutes(app: FastifyInstance, directory: strin
       const url = request.raw.url;
       reply.header('Cache-Control', 'no-store').header('X-Content-Type-Options', 'nosniff');
       if (path !== nextPath && url !== path) return fail(reply, 404, 'Not found.');
-      const host = admittedHost(request);
+      const expectedOrigin = admittedOrigin(request);
       const headers = request.raw.headersDistinct;
-      if (!host || (posting && (headers.origin?.length !== 1 || headers.origin[0] !== 'http://' + host))) {
+      if (!expectedOrigin || (posting && (headers.origin?.length !== 1 || headers.origin[0] !== expectedOrigin))) {
         return fail(reply, 403, 'Use the current local Flash Me origin.');
       }
       if (!posting) return;

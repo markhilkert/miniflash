@@ -3,6 +3,7 @@ import fastify from 'fastify';
 import { registerWebRoutes } from './web-http.ts';
 import { registerCustomStudyRoutes } from './custom-study-http.ts';
 import { registerStudyRoutes } from './study-http.ts';
+import { installServePreview, parseServePreview } from './local-http.ts';
 import { registerDueStudyRoutes } from './due-study-http.ts';
 
 const { values } = parseArgs({
@@ -17,6 +18,11 @@ const app = fastify({
   connectionTimeout: 5000, requestTimeout: 5000,
 });
 const studyDirectory = values['study-data-dir'];
+const preview = parseServePreview(process.env.FLASH_ME_SERVE_ORIGIN, process.env.FLASH_ME_SERVE_LOGIN);
+if (preview) {
+  if (!studyDirectory) throw new Error('Serve preview requires a separate study data directory.');
+  installServePreview(app, preview);
+}
 registerWebRoutes(app, { studyEnabled: studyDirectory !== undefined });
 if (studyDirectory !== undefined) {
   registerStudyRoutes(app, studyDirectory);

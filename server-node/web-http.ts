@@ -2,7 +2,7 @@ import { constants } from 'node:fs';
 import { open, realpath } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import type { FastifyInstance, FastifyReply } from 'fastify';
-import { admittedHost } from './local-http.ts';
+import { admittedOrigin } from './local-http.ts';
 import { importTextDeck, normalizeDeck, parseNativeDeckJson, record, UnsupportedDeckNumber } from './web-deck.ts';
 
 const maxDeck = 20 * 1024 * 1024;
@@ -45,10 +45,10 @@ export function registerWebRoutes(app: FastifyInstance, { studyEnabled }: { stud
   app.register(async scope => {
     scope.addHook('onRequest', async (request, reply) => {
       reply.header('Cache-Control', 'no-store').header('X-Content-Type-Options', 'nosniff');
-      const host = admittedHost(request);
+      const expectedOrigin = admittedOrigin(request);
       const headers = request.raw.headersDistinct;
       const importing = request.method === 'POST';
-      if (!host || (importing && (headers.origin?.length !== 1 || headers.origin[0] !== 'http://' + host))) {
+      if (!expectedOrigin || (importing && (headers.origin?.length !== 1 || headers.origin[0] !== expectedOrigin))) {
         return fail(reply, 403, 'Use the current local Flash Me origin.');
       }
       if (!importing) return;

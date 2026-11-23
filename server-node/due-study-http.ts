@@ -4,7 +4,7 @@ import { grades } from './due-study-scheduler.ts';
 import type { DueRating } from './due-study-scheduler.ts';
 import { dueStudyRepository } from './due-study-sqlite.ts';
 import type { DueSource } from './due-study-sqlite.ts';
-import { admittedHost } from './local-http.ts';
+import { admittedOrigin } from './local-http.ts';
 import { maxReviewBytes, readReviewBody } from './study-http.ts';
 import { StudyConflict } from './study-queue.ts';
 import { record } from './web-deck.ts';
@@ -41,11 +41,11 @@ export function registerDueStudyRoutes(app: FastifyInstance, directory: string, 
     scope.addHook('onRequest', async (request, reply) => {
       reply.header('Cache-Control', 'no-store').header('X-Content-Type-Options', 'nosniff');
       const posting = request.method === 'POST';
-      const host = admittedHost(request);
+      const expectedOrigin = admittedOrigin(request);
       const headers = request.raw.headersDistinct;
       const origin = headers.origin;
-      if (!host || ((posting || origin !== undefined) &&
-          (origin?.length !== 1 || origin[0] !== 'http://' + host))) {
+      if (!expectedOrigin || ((posting || origin !== undefined) &&
+          (origin?.length !== 1 || origin[0] !== expectedOrigin))) {
         return fail(reply, 403, 'Use the current local Flash Me origin.');
       }
       if (!posting) return;
