@@ -41,12 +41,14 @@ class HandlerTests(unittest.TestCase):
         handler.do_POST()
         return {'status': handler.status, 'data': json.loads(handler.wfile.getvalue())}
 
-    def get(self, path, *, server=None):
+    def get(self, path, *, server=None, host='localhost:8765'):
         handler = object.__new__(Handler)
         handler.path = path
         handler.server = server if server is not None else SimpleNamespace(server_port=8765)
         handler.directory = str(ROOT / 'static')
         handler.headers = Message()
+        if host is not None:
+            handler.headers['Host'] = host
         handler.request_version = 'HTTP/1.1'
         handler.wfile = io.BytesIO()
         handler.response_headers = {}
@@ -191,6 +193,19 @@ class HandlerTests(unittest.TestCase):
 
             self.assertEqual(self.get('/api/srs/next').status, 404)
             self.assertEqual(self.post(payload, path='/api/srs/reviews', origin='http://localhost:8765')['status'], 404)
+
+    def test_study_get_requires_local_host_before_initializing(self):
+        with TemporaryDirectory() as directory:
+            data_dir = Path(directory) / 'study'
+            study_server = SimpleNamespace(server_port=8765, study_data_dir=data_dir)
+            for host in (None, 'example.test:8765'):
+                with self.subTest(host=host):
+                    result = self.get('/api/srs/next', server=study_server, host=host)
+                    self.assertEqual(result.response['status'], 403)
+                    self.assertFalse(data_dir.exists())
+            result = self.get('/api/srs/next', server=study_server, host='127.0.0.1:8765')
+            self.assertEqual(result.response['status'], 200)
+            self.assertTrue((data_dir / 'study.sqlite3').is_file())
 
     def test_static_root_and_asset_routes(self):
         for path, marker in [('/', b'Flash Me'), ('/renderer-tests.html', b'Renderer verification'), ('/vendor/marked.js', b'Marked')]:
