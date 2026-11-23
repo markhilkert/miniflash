@@ -15,7 +15,8 @@ const backends = {
   Node: [process.execPath, 'server-node/main.ts'],
 } as const;
 
-async function start(command: readonly [string, ...string[]], dataDir?: string, clock?: string) {
+async function start(command: readonly [string, ...string[]], dataDir?: string, clock?: string,
+  preview?: { origin: string; login: string }) {
   // Test-only clock injection into an actual Node process. Timers and OS time
   // are unchanged; the application has no public virtual-clock option.
   const prelude = `
@@ -29,7 +30,8 @@ async function start(command: readonly [string, ...string[]], dataDir?: string, 
   `;
   const testClock = clock ? ['--import', 'data:text/javascript;base64,' + Buffer.from(prelude).toString('base64')] : [];
   const child = spawn(command[0], [...testClock, ...command.slice(1), '--port', '0',
-    ...(dataDir ? ['--study-data-dir', dataDir] : [])], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] });
+    ...(dataDir ? ['--study-data-dir', dataDir] : [])], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'],
+      env: preview ? { ...process.env, FLASH_ME_SERVE_ORIGIN: preview.origin, FLASH_ME_SERVE_LOGIN: preview.login } : process.env });
   const exited = once(child, 'close').catch(() => []);
   const stop = async () => {
     if (child.exitCode === null && child.signalCode === null) child.kill();
@@ -369,5 +371,57 @@ test('Due Today requires explicit new cards and serves FSRS learning steps only 
   } finally {
     await app?.stop();
     await rm(base, { recursive: true, force: true });
+  }
+});
+
+test('private Serve preview admits only the configured TLS and owner identity envelope', async () => {
+  const scratch = await mkdtemp(join(tmpdir(), 'flash-me-serve-test-'));
+  const directory = join(scratch, 'study');
+  const host = 'pilot.example.ts.net:10000';
+  const origin = 'https://' + host;
+  const login = 'synthetic-owner@example.test';
+  let app: Awaited<ReturnType<typeof start>> | undefined;
+  try {
+    app = await start(backends.Node, directory, undefined, { origin, login });
+    const port = app.port;
+    const due = '/api/srs/due?source=bundled';
+    const matching = { host, 'x-forwarded-host': host, 'x-forwarded-proto': 'https',
+      'tailscale-user-login': login };
+    assert.equal((await send(port, '/due')).code, 403);
+    assert.equal((await send(port, due, { headers: { ...matching, 'tailscale-user-login': 'wrong@example.test' } })).code, 403);
+    assert.equal((await send(port, due, { headers: { ...matching, 'x-forwarded-host': 'not-the-pilot.example.ts.net:10000' } })).code, 403);
+    assert.equal((await send(port, due, { headers: { ...matching, host: '127.0.0.1:' + port } })).code, 403);
+    assert.equal((await send(port, due, { headers: { ...matching, 'x-forwarded-proto': 'http' } })).code, 403);
+    assert.equal((await send(port, due, { headers: { ...matching, 'tailscale-funnel-request': '?1' } })).code, 403);
+    assert.equal(existsSync(directory), false);
+
+    assert.equal((await send(port, '/due', { headers: matching })).code, 200);
+    assert.equal((await send(port, '/due.js', { headers: matching })).code, 200);
+    const initial = await send(port, due, { headers: matching });
+    assert.equal(initial.code, 200);
+    const view = initial.body as { revision: string; deck_id: string };
+    const begin = '/api/srs/due/start?source=bundled';
+    const body = JSON.stringify({ revision: view.revision });
+    assert.equal((await send(port, begin, { body, headers: { ...matching,
+      origin: 'https://other.example.ts.net:10000', 'content-type': 'application/json' } })).code, 403);
+    assert.equal(existsSync(directory), false);
+
+    const opened = await send(port, begin, { body,
+      headers: { ...matching, origin, 'content-type': 'application/json' } });
+    assert.equal(opened.code, 200);
+    const state = opened.body as { revision: string; card: { id: string } };
+    assert.ok(state.card.id);
+    const review = await send(port, '/api/srs/due/reviews?source=bundled', {
+      body: JSON.stringify({ deck_id: view.deck_id, card_id: state.card.id,
+        revision: state.revision, request_id: 'synthetic-tunnel-rating', rating: 'wrong' }),
+      headers: { ...matching, origin, 'content-type': 'application/json' },
+    });
+    assert.equal(review.code, 200);
+    const waiting = await send(port, due, { headers: matching });
+    assert.equal((waiting.body as { card: unknown }).card, null);
+    assert.equal((await send(port, '/server.py', { headers: matching })).code, 404);
+  } finally {
+    await app?.stop();
+    await rm(scratch, { recursive: true, force: true });
   }
 });
