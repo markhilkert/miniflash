@@ -59,7 +59,7 @@ export function parseNativeDeckJson(text: string): unknown {
   });
 }
 
-export function normalizeDeck(input: unknown, fallback = 'Imported deck', positional = false) {
+export function normalizeNativeDeck(input: unknown, fallback = 'Imported deck', positional = false) {
   const data = Array.isArray(input) ? { cards: input as unknown[] } : input;
   if (!record(data) || !Array.isArray(data.cards)) {
     throw new Error('JSON must contain a cards array, or be an array of cards.');
@@ -111,8 +111,13 @@ export function normalizeDeck(input: unknown, fallback = 'Imported deck', positi
   });
   if (!cards.length) throw new Error('The deck contains no cards.');
   const name = typeof deck.deck === 'string' && deck.deck ? deck.deck : fallback;
-  const key = createHash('sha256').update(pythonKeyJson([name, cards])).digest('hex').slice(0, 20);
-  return { ...deck, deck: name, cards, supplied_ids: suppliedIds, key };
+  return { ...deck, deck: name, cards, supplied_ids: suppliedIds };
+}
+
+export function normalizeDeck(input: unknown, fallback = 'Imported deck', positional = false) {
+  const deck = normalizeNativeDeck(input, fallback, positional);
+  const key = createHash('sha256').update(pythonKeyJson([deck.deck, deck.cards])).digest('hex').slice(0, 20);
+  return { ...deck, key };
 }
 
 const separators = new Map([['tab', '\t'], ['comma', ','], ['semicolon', ';'], ['pipe', '|'], ['space', ' ']]);

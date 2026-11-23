@@ -14,9 +14,11 @@ For local testing of server-side persistence, run `python3 server.py --study-dat
 
 The Node server serves the same local browser UI and bundled synthetic deck. It supports native JSON decks and plain-text, TSV, and CSV imports, including Anki's plain-text exports. Snapshot backups are still handled entirely in the browser. Use Python for binary Anki packages (`.apkg`/`.colpkg`), optional Luna feedback, or JSON containing fractional, exponent-form, or out-of-range numbers. Write IDs as strings for large identifiers; Node numeric values must be integers within ±9,007,199,254,740,991. The Node server is loopback-only.
 
-Add `--study-data-dir` to enable the separate **Server study** screen. Open that link from Cram to review the bundled synthetic deck once. Progress is recorded on the Node server, so another browser connected to the same origin sees the next card. If a rating response is lost, the retry resends the same request; if another browser advances first, refresh the server card before rating again.
+Add `--study-data-dir` to enable the separate **Server study** screen. You can review the bundled sample, or use **Import server deck** to save a native JSON deck on this Node server. Select it under **Study deck** from another browser connected to the same server; it does not need a second upload. Only use this control for decks you intend to store on the server.
 
-Cram, imported decks, and local rating history stay in your existing browser storage. They are neither uploaded nor merged into Server study. Use a separate study data directory for each server; database interchange and time-based scheduling are not implemented.
+Import UTF-8 JSON up to 20 MiB, with a stable `deck_id` and a stable `id` on every card (at most 256 UTF-8 bytes per ID); see [the JSON format](FLASHCARD_FORMAT.md). Reimport the same deck ID to append new cards or update metadata and archive state without losing existing reviews. Omitted cards stay as they were, and omitting `archived` preserves its previous value. Use `archived: false` to restore a card. A changed question, answer, or explicitly different content format under an existing ID is rejected; give rewritten material a new ID.
+
+Server study is a one-pass queue, not spaced repetition. A lost rating response can be retried without double-grading; a stale card must be refreshed before sending a different rating. Cram decks and history stay in the browser. They are not uploaded or merged into Server study. Use a separate data directory for each server. This test server is loopback-only; other devices are not wired up yet.
 
 After selecting the Node and Bun versions pinned in `mise.toml`, install the locked dependencies from `server-node/`:
 

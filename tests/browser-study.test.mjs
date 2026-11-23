@@ -217,7 +217,7 @@ test('server custom deck can be imported once, updated with stable IDs, and stud
     const a = await profile();
     const b = await profile();
     const body = { deck: 'Synthetic server import QA', deck_id: 'qa-custom-1', cards: [
-      { id: 'a', front: 'QA custom first question', back: 'QA custom first answer' },
+      { id: 'a', front: 'QA custom first question: café ☕', back: 'QA custom first answer' },
       { id: 'b', front: 'QA custom second question', back: 'QA custom second answer' },
     ] };
     const added = { id: 'c', front: 'QA custom third question', back: 'QA custom third answer' };
@@ -230,7 +230,7 @@ test('server custom deck can be imported once, updated with stable IDs, and stud
       const dialog = page.waitForEvent('filechooser');
       await button.click();
       await (await dialog).setFiles({ name: 'synthetic-qa.json', mimeType: 'application/json',
-        buffer: Buffer.from(JSON.stringify(value)) });
+        buffer: Buffer.isBuffer(value) ? value : Buffer.from(JSON.stringify(value)) });
     }
     const state = page => page.evaluate(() => localStorage.getItem('flash-me-v1'));
     await chooseFile(a.page, '+ Import', cram);
@@ -268,6 +268,16 @@ test('server custom deck can be imported once, updated with stable IDs, and stud
       assert.equal(response.status(), 200);
       return response.json();
     }
+
+    const badUtf8 = Buffer.concat([
+      Buffer.from('{"deck_id":"qa-malformed","deck":"Synthetic malformed","cards":[{"id":"invalid-'),
+      Buffer.from([0xff]),
+      Buffer.from('","front":"Q","back":"A"}]}'),
+    ]);
+    await importDeck(badUtf8, 400);
+    const catalogue = await b.context.request.get(origin + '/api/srs/decks');
+    assert.deepEqual(await catalogue.json(), { decks: [] });
+    assert.equal(existsSync(join(data, 'custom-study.sqlite3')), false);
 
     await importDeck(body);
     await selectCustom(a.page);

@@ -12,9 +12,18 @@
     <header><a class="brand" href="/">✳ <span>flash me</span></a><a href="/">Back to Cram</a></header>
     <main class="server-study">
       <h1>Server study</h1>
-      <p>One pass through the bundled Ruby sample. Ratings are saved on this local server and shared across browsers that use it. This is not spaced repetition; imported decks and Cram progress stay in Cram.</p>
+      <p>Study the bundled Ruby sample or upload a JSON deck for one pass. Uploaded decks and ratings are available to browsers that use this server. Cram decks and progress stay separate. This is not spaced repetition.</p>
+      <div class="server-study-decks">
+        <label for="study-deck">Study deck</label>
+        <select id="study-deck" disabled>
+          <option value="">Bundled Ruby sample</option>
+        </select>
+        <button type="button" id="study-import" class="primary" disabled>Import server deck</button>
+        <input type="file" id="study-import-file" accept=".json,application/json" hidden>
+      </div>
+      <p id="study-import-status" role="status"></p>
       <p id="study-status" role="status" tabindex="-1">Loading server card…</p>
-      <section class="card" id="study-card" aria-label="Sample card" hidden>
+      <section class="card" id="study-card" aria-label="Study card" hidden>
         <div class="eyebrow">QUESTION</div>
         <div class="content" id="study-question"></div>
         <div id="study-answer-panel" hidden>

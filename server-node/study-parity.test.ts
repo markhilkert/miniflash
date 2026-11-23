@@ -223,3 +223,44 @@ test('Fastify imports native JSON and quoted Anki plain text like Python without
     await python.stop();
   }
 });
+
+test('Node custom study rejects invalid imports and keeps independent persisted deck queues', async () => {
+  const base = await mkdtemp(join(tmpdir(), 'flash-me-custom-http-'));
+  const directory = join(base, 'study');
+  let app: Awaited<ReturnType<typeof start>> | undefined;
+  try {
+    app = await start(backends.Node, directory);
+    const port = app.port;
+    const headers = { origin: 'http://127.0.0.1:' + port, 'content-type': 'application/json' };
+    const post = (route: string, value: object, origin = headers.origin) =>
+      send(port, route, { body: JSON.stringify(value), headers: { ...headers, origin } });
+    const next = (id: string) => send(port, '/api/srs/custom/next?deck_id=' + encodeURIComponent(id));
+    const sharedCard = { id: 'same-id', front: 'Synthetic front', back: 'Synthetic back' };
+    const a = { deck_id: 'synthetic-deck-a', deck: 'Synthetic deck A', cards: [sharedCard] };
+    const b = { ...a, deck_id: 'synthetic-deck-b', deck: 'Synthetic deck B' };
+    assert.equal((await post('/api/srs/decks', a, 'https://example.test')).code, 403);
+    assert.equal((await post('/api/srs/decks', { ...a, cards: [sharedCard, sharedCard] })).code, 400);
+    assert.equal((await post('/api/srs/decks', { ...a, cards: [{ front: 'Q', back: 'A' }] })).code, 400);
+    assert.equal(existsSync(directory), false);
+    assert.equal((await post('/api/srs/decks', a)).code, 200);
+    assert.equal((await post('/api/srs/decks', b)).code, 200);
+    const first = progress(await next(a.deck_id));
+    const other = progress(await next(b.deck_id));
+    assert.equal(first.card.id, other.card.id);
+    const rating = { deck_id: a.deck_id, card_id: sharedCard.id, rating: 'medium',
+      request_id: 'synthetic-custom-receipt', revision: first.revision };
+    const receipt = await post('/api/srs/custom/reviews', rating);
+    assert.equal(receipt.code, 200);
+    const updated = await post('/api/srs/decks', { ...a, cards: [{ ...sharedCard, archived: true }] });
+    assert.equal(updated.code, 200);
+    const completed = await next(a.deck_id);
+    assert.equal(completed.code, 200);
+    assert.equal((completed.body as { card: unknown }).card, null);
+    assert.deepEqual(await post('/api/srs/custom/reviews', rating), receipt);
+    assert.deepEqual(await next(a.deck_id), completed);
+    assert.deepEqual(progress(await next(b.deck_id)), other);
+  } finally {
+    await app?.stop();
+    await rm(base, { recursive: true, force: true });
+  }
+});

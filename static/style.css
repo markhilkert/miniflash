@@ -60,3 +60,7 @@
 .server-study #study-question,.server-study #study-answer{white-space:pre-wrap;margin:14px 0 24px}
 .server-study .server-study-actions{flex-wrap:wrap}
 .server-study-actions button{min-width:0}
+.server-study-decks{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin-top:20px}
+.server-study-decks select{min-width:0;max-width:100%;border:1px solid var(--line);border-radius:7px;background:#fffef9;color:var(--ink);padding:8px}
+.server-study-decks button{padding:9px 14px}
+.server-study #study-import-status:empty{margin:0}

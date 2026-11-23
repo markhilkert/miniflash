@@ -19,13 +19,13 @@ function inside(directory: string, parent: string): boolean {
   return path === '' || (path !== '..' && !path.startsWith('..' + sep) && !isAbsolute(path));
 }
 
-function checkedDatabase(directory: string): string {
+export function checkedDatabase(directory: string, filename: 'study.sqlite3' | 'custom-study.sqlite3' = 'study.sqlite3'): string {
   const expanded = directory === '~' ? homedir() : directory.startsWith('~/') ? join(homedir(), directory.slice(2)) : directory;
   const canonical = resolveExistingAncestors(resolve(expanded));
   if (inside(canonical, root) || inside(canonical, webRoot)) {
     throw new Error('Choose a study data directory outside the repository.');
   }
-  const database = join(canonical, 'study.sqlite3');
+  const database = join(canonical, filename);
   for (const suffix of ['', '-journal', '-wal', '-shm']) {
     const stat = lstatSync(database + suffix, { throwIfNoEntry: false });
     if (stat && (!stat.isFile() || stat.nlink !== 1)) {

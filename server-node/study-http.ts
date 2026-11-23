@@ -3,7 +3,7 @@ import { loadBundledDeck, nextCard, recordReview, reviewFields, StudyConflict } 
 import { admittedHost } from './local-http.ts';
 import { sqliteReviewRepository } from './study-sqlite.ts';
 
-const maxReviewBytes = 4096;
+export const maxReviewBytes = 4096;
 const nextPath = '/api/srs/next';
 const reviewPath = '/api/srs/reviews';
 
@@ -11,7 +11,7 @@ function fail(reply: FastifyReply, status: number, error: string) {
   return reply.code(status).send({ error });
 }
 
-function readReviewBody(body: Buffer): unknown {
+export function readReviewBody(body: Buffer): unknown {
   // JSON.parse validates the grammar. The token scan recognizes object key
   // strings, including escaped spellings, before JSON.parse's last-key-wins
   // result can hide an ambiguous request. Reviews only permit scalar fields.

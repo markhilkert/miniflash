@@ -1,6 +1,7 @@
 import { parseArgs } from 'node:util';
 import fastify from 'fastify';
 import { registerWebRoutes } from './web-http.ts';
+import { registerCustomStudyRoutes } from './custom-study-http.ts';
 import { registerStudyRoutes } from './study-http.ts';
 
 const { values } = parseArgs({
@@ -18,6 +19,7 @@ const studyDirectory = values['study-data-dir'];
 registerWebRoutes(app, { studyEnabled: studyDirectory !== undefined });
 if (studyDirectory !== undefined) {
   registerStudyRoutes(app, studyDirectory);
+  registerCustomStudyRoutes(app, studyDirectory);
 }
 await app.listen({ host: '127.0.0.1', port });
 const address = app.server.address();
