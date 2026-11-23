@@ -1,5 +1,6 @@
-import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import type { FastifyInstance, FastifyReply } from 'fastify';
 import { loadBundledDeck, nextCard, recordReview, reviewFields, StudyConflict } from './study-queue.ts';
+import { admittedHost } from './local-http.ts';
 import { sqliteReviewRepository } from './study-sqlite.ts';
 
 const maxReviewBytes = 4096;
@@ -8,14 +9,6 @@ const reviewPath = '/api/srs/reviews';
 
 function fail(reply: FastifyReply, status: number, error: string) {
   return reply.code(status).send({ error });
-}
-
-function admittedHost(request: FastifyRequest): string | undefined {
-  const [host] = request.raw.headersDistinct.host ?? [];
-  const port = request.raw.socket.localPort;
-  if (port === undefined || request.raw.headersDistinct.host?.length !== 1) return;
-  if (host === `localhost:${port}` || host === `127.0.0.1:${port}` ||
-      (port === 80 && (host === 'localhost' || host === '127.0.0.1'))) return host;
 }
 
 function readReviewBody(body: Buffer): unknown {

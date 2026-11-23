@@ -1,5 +1,6 @@
 import { parseArgs } from 'node:util';
 import fastify from 'fastify';
+import { registerWebRoutes } from './web-http.ts';
 import { registerStudyRoutes } from './study-http.ts';
 
 const { values } = parseArgs({
@@ -13,6 +14,7 @@ const app = fastify({
   logger: false, trustProxy: false, exposeHeadRoutes: false,
   connectionTimeout: 5000, requestTimeout: 5000,
 });
+registerWebRoutes(app);
 if (values['study-data-dir'] !== undefined) {
   registerStudyRoutes(app, values['study-data-dir']);
 }

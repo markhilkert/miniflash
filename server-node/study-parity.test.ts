@@ -192,6 +192,8 @@ test('Fastify imports native JSON and quoted Anki plain text like Python without
     for (const payload of [
       { filename: 'example.json', text: JSON.stringify(source) },
       { filename: 'notes.txt', text: rows },
+      { filename: 'code.tsv', text: 'What does print("hi") do?\tPrints hi.\n' },
+      { filename: 'bare-array.json', text: '[{"front":"Question","back":"Answer"}]' },
       { filename: 'cards.csv', text: '"Question, with comma","Quoted ""answer"""\r\n' },
     ]) {
       const reference = await post(python.port, payload);
@@ -204,6 +206,14 @@ test('Fastify imports native JSON and quoted Anki plain text like Python without
     for (const port of [python.port, node.port]) {
       assert.equal((await post(port, invalid)).code, 400);
       assert.equal((await post(port, { filename: 'example.json', text: JSON.stringify(source) }, 'https://example.test')).code, 403);
+    }
+    for (const number of ['1.0', '1e0', '9007199254740992']) {
+      const payload = { filename: 'numeric-metadata.json',
+        text: '[{"front":"Synthetic Q","back":"Synthetic A","confidence":' + number + '}]' };
+      assert.equal((await post(python.port, payload)).code, 200);
+      const unsupportedNumber = await post(node.port, payload);
+      assert.equal(unsupportedNumber.code, 400);
+      assert.match(String((unsupportedNumber.body as { error: string }).error), /safe integers.*Python/i);
     }
     const unsupported = await post(node.port, {filename:'not-a-deck.apkg', base64:'c3ludGhldGlj'});
     assert.equal(unsupported.code, 415);

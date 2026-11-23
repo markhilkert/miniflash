@@ -10,9 +10,11 @@ The standard library supports JSON, text, and legacy Anki packages. Modern Anki 
 
 For local testing of server-side persistence, run `python3 server.py --study-data-dir /path/outside/checkout`. This enables a local one-pass persistence API for the bundled synthetic deck, not a scheduling engine. `GET /api/srs/next` returns the current card and revision, with a null card once the queue is exhausted. It requires the local loopback Host but does not require an Origin header. `POST /api/srs/reviews` accepts `deck_id`, `card_id`, `rating`, `request_id`, and `revision` as JSON from the same loopback origin. A successful review returns the new revision; reusing the original request ID and fields returns the same receipt even after the queue advances. The queue advances in deck order. Time-based eligibility is reserved for a future scheduler.
 
-### Experimental Node study API
+### Experimental Node server
 
-The Node implementation is a parallel loopback-only server for the two study API routes above. Keep using Python for the browser, Cram, imports, and optional Luna feedback. Use a separate study data directory for each server; database interchange is not part of this slice. No time-based scheduling is implemented.
+The Node server serves the same local browser UI and bundled synthetic deck. It supports native JSON decks and plain-text, TSV, and CSV imports, including Anki's plain-text exports. Snapshot backups are still handled entirely in the browser. Use Python for binary Anki packages (`.apkg`/`.colpkg`), optional Luna feedback, or JSON containing fractional, exponent-form, or out-of-range numbers. Write IDs as strings for large identifiers; Node numeric values must be integers within ±9,007,199,254,740,991. The Node server is loopback-only.
+
+The one-pass study API is opt-in with `--study-data-dir`. Use a separate study data directory for each server; database interchange is not part of this slice. The browser Cram workflow is unchanged. No time-based scheduling is implemented.
 
 After selecting the Node and Bun versions pinned in `mise.toml`, install the locked dependencies from `server-node/`:
 
@@ -25,7 +27,7 @@ cd ..
 mise exec -- node server-node/main.ts --port 8766 --study-data-dir /path/outside/checkout
 ```
 
-The parity test runs real Python and Node servers on ephemeral local ports with independent synthetic SQLite directories. To run it on its own from the repository root: `mise exec -- node --test server-node/study-parity.test.ts`.
+Open `http://localhost:8766` for the Node UI. The parity tests run real Python and Node servers on ephemeral loopback ports. They compare the browser assets, bundled deck and synthetic import responses, and independently verify both servers' SQLite study restart behavior. To run the tests on their own from the repository root: `mise exec -- node --test server-node/study-parity.test.ts`.
 
 ## Study and edit cards
 
