@@ -127,11 +127,17 @@ for (const [label, command] of Object.entries(backends)) {
       const json = { 'content-type': 'application/json', origin: 'http://127.0.0.1:' + app.port };
       assert.equal((await send(app.port, '/api/srs/reviews', { body: '{}', headers: { 'content-type': 'application/json' } })).code, 403);
       assert.equal((await send(app.port, '/api/srs/reviews', { body: '{}', headers: { ...json, 'content-type': 'text/plain' } })).code, 415);
-      assert.equal((await send(app.port, '/api/srs/reviews', { body: '{"rating":"hard","rating":"easy"}', headers: json })).code, 400);
       assert.equal((await send(app.port, '/api/srs/reviews', { body: '{}', headers: json })).code, 400);
       assert.equal(existsSync(directory), false);
-      assert.equal(progress(await send(app.port, '/api/srs/next')).revision, 0);
+      const current = progress(await send(app.port, '/api/srs/next'));
+      assert.equal(current.revision, 0);
       assert.equal(existsSync(join(directory, 'study.sqlite3')), true);
+      const fields = JSON.stringify({ deck_id: current.deck_id, card_id: current.card.id,
+        request_id: 'synthetic-duplicate-attempt', rating: 'easy', revision: current.revision });
+      const duplicateRating = '{"rating":"hard",' + fields.slice(1);
+      assert.equal((await send(app.port, '/api/srs/reviews', { body: duplicateRating, headers: json })).code, 400);
+      assert.deepEqual(progress(await send(app.port, '/api/srs/next')), current);
+      assert.equal((await send(app.port, '/api/srs/reviews', { body: fields, headers: json })).code, 200);
     } finally {
       await app?.stop();
       await rm(base, { recursive: true, force: true });

@@ -5,4 +5,5 @@ CDPATH= cd -P "$(dirname "$0")/.."
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests
 ./script/test_fast
 node tests/renderer.test.js
-exec node tests/app.test.js
+node tests/app.test.js
+exec node --test server-node/study-parity.test.ts
