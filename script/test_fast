@@ -1,0 +1,6 @@
+#!/bin/sh
+set -eu
+
+CDPATH= cd -P "$(dirname "$0")/.."
+node tests/session.test.js
+exec node tests/handoff.test.js

@@ -1,0 +1,18 @@
+# Implementation decisions
+
+- Serve a vanilla HTML, CSS, and JavaScript frontend with Python on loopback. Bundled browser libraries allow offline study without a frontend build.
+- Store study state in browser local storage. Portable `flash-me-backup-v1` snapshots support older v1 layouts. Import copies a snapshot by default. Replacing the current library requires explicit confirmation. Surface storage failures because saved decks and embedded media can fill browser storage.
+- Use presentation counts for retry timing. Wrong and Hard target gaps of three and six other presentations. Medium returns in the next round. Easy leaves the queue until a new session. Persist the queue and retry state across refresh, and keep undo scoped to the current practice context.
+- Record new ratings with UTC timestamps and retain legacy binary counters. Clear a card’s ratings when its question, answer, or rendering format changes. Preserve ratings for metadata edits.
+- Require stable source IDs and explicit target selection for incremental deck updates. Reject the entire update when an existing ID conflicts with its stored content. Archiving removes a card from practice while retaining its history.
+- Process Anki packages within size and card-count limits and report unsupported features and missing media. Use the bundled Marked and highlight.js libraries for formatting. Sanitize Markdown output and imported HTML with DOMPurify before inserting it into the page.
+
+## Advisory grading
+
+Store the opt-in separately from study state so snapshot imports cannot enable it. The first deliberate reveal with a nonempty draft can submit. The reference and manual rating controls remain available during the request. Treat the verdict and suggested rating as feedback. Only a manual rating changes the queue or history.
+
+Require a matching loopback Host and Origin, JSON content, and bounded input. Check the Codex CLI’s required flags and effective feature settings, then verify ChatGPT login before sending card text. Use the selected model `gpt-6-luna` with ephemeral execution in a temporary directory, a read-only sandbox, an approval policy of `never`, and feature restrictions. Validate the grade and render the explanation as plain text.
+
+The CLI can retain managed tool access, and the read-only sandbox can allow reads outside its working directory. The request reaches OpenAI over the network. Flash Me makes at most one submission per presentation. The CLI transport can retry or reconnect within the shared 30-second deadline.
+
+The server handles one check at a time. Each text field is limited to 4 KiB in UTF-8, and captured grade output is limited to 4 KiB. The browser stops waiting after 40 seconds.

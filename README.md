@@ -1,0 +1,64 @@
+# Flash Me
+
+Flash Me is a local flashcard app for cram practice. Choose a deck, recall an answer, reveal the reference, and rate your recall. Ratings affect when cards return during the session. The app has no due dates or time-based scheduling.
+
+## Run locally
+
+Run `python3 server.py` with Python 3.9 or newer, then open `http://localhost:8765` and choose **Load Ruby example**. The example contains synthetic study cards. The server listens on loopback. Use `python3 server.py --port 8766` to select another port.
+
+The standard library supports JSON, text, and legacy Anki packages. Modern Anki packages compressed with Zstandard require Python 3.14 or the optional `zstandard` package. Browser assets are bundled with their notices in `static/vendor/`.
+
+## Study and edit cards
+
+Optionally type a draft in **Your answer**. Choose **Show answer**, or press **Space** outside the draft editor, to reveal the reference. Rate the card with a button or number key after revealing.
+
+| Key | Rating | When the card returns |
+| --- | --- | --- |
+| 1 | Wrong | After three other presentations when possible. |
+| 2 | Hard | After six other presentations when possible. |
+| 3 | Medium | In the next round. |
+| 4 | Easy | In a new session. |
+
+Rounds advance automatically. Small decks can shorten retry gaps. **New session** clears pending retries and restores Easy cards while keeping rating history. Refreshing resumes the saved view with the answer concealed. **Undo rating** reverses the latest rating until a refresh or a change to the practice context. Drafts are cleared between presentations and stay out of saved state.
+
+Combine topic, tag, and subdeck filters. A parent subdeck includes descendants. **Focus on missed cards** selects cards whose latest rating was Wrong or the legacy Practice again rating.
+
+Use **+ Card** to add a Markdown card and **Edit card** to update it. Changes to the question, answer, or rendering format reset that card’s ratings. Metadata edits preserve them. Deleting a deck removes its local history after confirmation.
+
+## Import decks
+
+Use **+ Import** for [JSON decks](FLASHCARD_FORMAT.md), Anki text or CSV exports, and Anki packages (`.apkg` and `.colpkg`). Anki’s **Cards in Plain Text** export supplies rendered questions and answers for custom templates. **Notes in Plain Text** works for basic notes. Text import uses the first two non-metadata fields for the question and answer and preserves extra fields.
+
+Anki package import supports basic and reversed templates, ordinary substitutions and conditional sections, simple cloze cards, and supported embedded raster images and audio. Use a rendered text export for unsupported template features. Review import warnings for missing or omitted media. The deck upload limit is 20 MiB. Package processing is limited to 128 MiB of expanded data, 64 MiB of rendered card HTML, and 20,000 cards.
+
+Cards can contain Markdown with fenced code or sanitized HTML. Unlabelled fences and inline code default to Ruby. Rendering strips scripts, arbitrary styling, SVG, and remote media.
+
+**Import separately** uses the source’s content-derived identity. **Update existing deck** applies changes to a deck you select. Updates require stable source-supplied card IDs and can append cards, edit metadata, archive cards, or restore them. A changed question, answer, or explicitly different rendering format for an existing ID rejects the update. The app previews the changes before applying them. See the [deck format](FLASHCARD_FORMAT.md) for compatibility rules.
+
+## Local data and backups
+
+The library, rating history, and saved session live in browser storage for the specific scheme, hostname, and port. Use the same address and browser profile to resume. Clearing site data removes local progress. Use **Export backup** before clearing storage or when moving to another browser.
+
+Import a backup through **+ Import**. **Keep as separate snapshot** preserves the current library and imports a copy of the incoming library with its practice view. **Replace all current data** replaces the current library after a second confirmation. The backup import limit is 256 MiB.
+
+Keep local configuration, private cards and decks, exports and backups, SQLite files and their sidecars, logs, and credentials outside both the repository and the served `static/` directory. The bundled example and test fixtures use synthetic data.
+
+## Optional Luna feedback
+
+**Check with Luna** defaults to off. When enabled, the first reveal of a presentation with a nonempty draft sends the question, reference, and draft to OpenAI through Codex for feedback. The reference appears immediately, and you can rate while the check runs. Select your rating to record it. Backups exclude the opt-in setting, drafts, and feedback.
+
+This feature requires macOS or Linux, a compatible Codex CLI on the server’s executable search path, a signed-in ChatGPT CLI session, and access to `gpt-6-luna`. Checks can count toward account usage limits. Enable them only for material you intend to send to OpenAI. See [advisory grading](DECISIONS.md#advisory-grading) for the execution policy.
+
+## Verify locally
+
+The automated tests use synthetic inputs and can run offline. Node.js is needed for the JavaScript tests.
+
+```sh
+python3 -B -m unittest discover -s tests
+node tests/app.test.js
+node tests/handoff.test.js
+node tests/renderer.test.js
+node tests/session.test.js
+```
+
+For manual rendering checks, open `/renderer-tests.html` while the local server is running. Browser layout, keyboard focus, and file-picker behavior need browser testing.

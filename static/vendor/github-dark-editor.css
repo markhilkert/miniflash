@@ -1,0 +1,118 @@
+/*!
+  Theme: GitHub Dark
+  Description: Dark theme as seen on github.com
+  Author: github.com
+  Maintainer: @Hirse
+  Updated: 2021-05-15
+
+  Outdated base version: https://github.com/primer/github-syntax-dark
+  Current colors taken from GitHub's CSS
+*/
+
+.draft-field .hljs {
+  color: #c9d1d9;
+  background: #0d1117;
+}
+
+.draft-field .hljs-doctag,
+.draft-field .hljs-keyword,
+.draft-field .hljs-meta .hljs-keyword,
+.draft-field .hljs-template-tag,
+.draft-field .hljs-template-variable,
+.draft-field .hljs-type,
+.draft-field .hljs-variable.language_ {
+  /* prettylights-syntax-keyword */
+  color: #ff7b72;
+}
+.draft-field .hljs-title,
+.draft-field .hljs-title.class_,
+.draft-field .hljs-title.class_.inherited__,
+.draft-field .hljs-title.function_ {
+  /* prettylights-syntax-entity */
+  color: #d2a8ff;
+}
+
+.draft-field .hljs-attr,
+.draft-field .hljs-attribute,
+.draft-field .hljs-literal,
+.draft-field .hljs-meta,
+.draft-field .hljs-number,
+.draft-field .hljs-operator,
+.draft-field .hljs-variable,
+.draft-field .hljs-selector-attr,
+.draft-field .hljs-selector-class,
+.draft-field .hljs-selector-id {
+  /* prettylights-syntax-constant */
+  color: #79c0ff;
+}
+
+.draft-field .hljs-regexp,
+.draft-field .hljs-string,
+.draft-field .hljs-meta .hljs-string {
+  /* prettylights-syntax-string */
+  color: #a5d6ff;
+}
+.draft-field .hljs-built_in,
+.draft-field .hljs-symbol {
+  /* prettylights-syntax-variable */
+  color: #ffa657;
+}
+
+.draft-field .hljs-comment,
+.draft-field .hljs-code,
+.draft-field .hljs-formula {
+  /* prettylights-syntax-comment */
+  color: #8b949e;
+}
+
+.draft-field .hljs-name,
+.draft-field .hljs-quote,
+.draft-field .hljs-selector-tag,
+.draft-field .hljs-selector-pseudo {
+  /* prettylights-syntax-entity-tag */
+  color: #7ee787;
+}
+
+.draft-field .hljs-subst {
+  /* prettylights-syntax-storage-modifier-import */
+  color: #c9d1d9;
+}
+
+.draft-field .hljs-section {
+  /* prettylights-syntax-markup-heading */
+  color: #1f6feb;
+}
+.draft-field .hljs-bullet {
+  /* prettylights-syntax-markup-list */
+  color: #f2cc60;
+}
+
+.draft-field .hljs-emphasis {
+  /* prettylights-syntax-markup-italic */
+  color: #c9d1d9;
+}
+
+.draft-field .hljs-strong {
+  /* prettylights-syntax-markup-bold */
+  color: #c9d1d9;
+}
+
+.draft-field .hljs-addition {
+  /* prettylights-syntax-markup-inserted */
+  color: #aff5b4;
+  background-color: #033a16;
+}
+
+.draft-field .hljs-deletion {
+  /* prettylights-syntax-markup-deleted */
+  color: #ffdcd7;
+  background-color: #67060c;
+}
+.draft-field .hljs-char.escape_,
+.draft-field .hljs-link,
+.draft-field .hljs-params,
+.draft-field .hljs-property,
+.draft-field .hljs-punctuation,
+.draft-field .hljs-tag {
+  /* purposely ignored */
+}

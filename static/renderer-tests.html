@@ -1,0 +1,13 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>Renderer verification</title><style>body{font:16px/1.8 system-ui;margin:40px} .fail{color:#a00}.pass{color:#185c30}</style><h1>Renderer verification</h1><p>Runs the real browser DOM sanitizer. No network calls.</p><ol id="results"></ol><script src="vendor/marked.js"></script><script src="vendor/highlight.js"></script><script src="vendor/purify.js"></script><script src="renderer.js"></script><script>
+const tests = [
+ ['CommonMark block formatting', () => { const f=CardRenderer.renderText('# Heading\n\n- item\n  - nested\n\n> quote');return f.querySelector('h1') && f.querySelector('ul ul') && f.querySelector('blockquote'); }],
+ ['Ruby fenced and inline syntax', () => {const f=CardRenderer.renderText('`select(&:even?)`\n\n```ruby\ndef hello\n  :world\nend\n```');return f.querySelector('.inline-code .hljs-symbol') && f.querySelector('pre .hljs-keyword');}],
+ ['Anki HTML code highlighting', () => CardRenderer.renderText('<pre><code class="language-ruby">def hello; :world; end</code></pre>','html').querySelector('.hljs-keyword')],
+ ['Scripts and dangerous attributes removed', () => {const f=CardRenderer.renderText('<script>alert(1)<\/script><img src="x" onerror="alert(1)"><p onclick="alert(1)">safe</p>','html');return !f.querySelector('script,img,[onclick],[onerror]') && f.textContent === 'safe';}],
+ ['Dangerous URLs removed', () => !CardRenderer.renderText('[bad](javascript:alert(1))').querySelector('[href^="javascript:"]')],
+ ['Remote images removed', () => !CardRenderer.renderText('![remote](https://example.com/pixel.png)').querySelector('img')],
+ ['Embedded media retained', () => CardRenderer.renderText('<img src="data:image/png;base64,aGVsbG8=" alt="sample">','html').querySelector('img')],
+ ['SVG/foreign content removed', () => !CardRenderer.renderText('<svg><a href="javascript:alert(1)">bad</a></svg><p>safe</p>','html').querySelector('svg')],
+ ['Code stays text', () => {const f=CardRenderer.renderText('`<img src=x onerror=alert(1)>`');return !f.querySelector('img') && f.textContent.includes('<img');}]
+];let failures=0;for(const [label,run] of tests){let ok=false,error='';try{ok=!!run()}catch(e){error=e.message}const li=document.createElement('li');li.className=ok?'pass':'fail';li.textContent=(ok?'PASS: ':'FAIL: ')+label+(error?' — '+error:'');document.getElementById('results').append(li);if(!ok)failures++}document.title=failures?`${failures} FAILED`:'All renderer checks passed';
+</script></html>

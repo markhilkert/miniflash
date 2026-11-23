@@ -1,0 +1,27 @@
+{
+  "deck": "Ruby practice example",
+  "deck_id": "flash-me-ruby-practice-v1",
+  "cards": [
+    {
+      "id": 1,
+      "topic": "blocks",
+      "tags": ["ruby", "basics"],
+      "front": "What does this block return for each element, and what does the whole expression return?\n\n```ruby\n[2, 5, 9].map { |number| number + 4 }\n```",
+      "back": "The block returns each element plus four. `map` collects those values into a new array, `[6, 9, 13]`."
+    },
+    {
+      "id": 2,
+      "topic": "arrays",
+      "tags": ["ruby", "basics"],
+      "front": "What do `[:mint, :sage, :basil].first(2)` and `[:mint, :sage, :basil].first` return?",
+      "back": "`first(2)` returns the array `[:mint, :sage]`. `first` returns the single symbol `:mint`."
+    },
+    {
+      "id": 3,
+      "topic": "hashes",
+      "tags": ["ruby", "basics"],
+      "front": "What does `{ copper: 3 }.fetch(:tin, 0)` return?",
+      "back": "It returns `0`. The key `:tin` is absent, so `fetch` uses its supplied default."
+    }
+  ]
+}
