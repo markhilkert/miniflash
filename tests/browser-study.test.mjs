@@ -342,3 +342,77 @@ test('server custom deck can be imported once, updated with stable IDs, and stud
     }
   }
 });
+
+test('Due Today offers quick and longer sessions without advancing a future review', { timeout: 35000 }, async () => {
+  const module = process.env.FLASH_ME_PLAYWRIGHT_MODULE;
+  const executable = process.env.FLASH_ME_CHROME;
+  assert.ok(module && executable, 'Provide Playwright-core and Chrome as described in README.');
+  const { chromium } = await import(pathToFileURL(module).href);
+  const scratch = await mkdtemp(join(tmpdir(), 'flash-me-study-browser-'));
+  let app;
+  let browser;
+  try {
+    app = await start(join(scratch, 'study'));
+    const origin = 'http://127.0.0.1:' + app.port;
+    browser = await chromium.launch({ executablePath: executable, headless: true,
+      chromiumSandbox: true, timeout: 10000, args: ['--disable-background-networking'] });
+    const sample = JSON.parse(await readFile(new URL('../example_cards.json', import.meta.url), 'utf8'));
+    const first = sample.cards.find(card => !card.archived);
+    async function profile() {
+      const context = await browser.newContext({ serviceWorkers: 'block' });
+      await context.route('**/*', route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
+      const page = await context.newPage();
+      page.setDefaultTimeout(5000);
+      await page.goto(origin + '/study');
+      const firstDue = page.waitForResponse(response => new URL(response.url()).pathname === '/api/srs/due');
+      await page.getByRole('link', { name: 'Due Today', exact: true }).click();
+      await page.getByRole('heading', { name: 'Due Today', exact: true }).waitFor({ state: 'visible' });
+      assert.equal((await firstDue).status(), 200);
+      return { context, page };
+    }
+    async function due(context) {
+      const response = await context.request.get(origin + '/api/srs/due?source=bundled');
+      assert.equal(response.status(), 200);
+      return response.json();
+    }
+    const a = await profile();
+    await visible(a.page, '#due-grade-guide', 'recognized it only after seeing the answer');
+    assert.match(await a.page.locator('#due-grade-guide').innerText(), /recalled it correctly, with effort/);
+    assert.equal((await due(a.context)).card, null);
+    assert.equal(await a.page.getByRole('button', { name: 'Show answer', exact: true }).isVisible(), false);
+    await a.page.getByRole('button', { name: 'Quick (2 min)', exact: true }).click();
+    assert.equal(await a.page.getByRole('button', { name: 'Quick (2 min)', exact: true }).getAttribute('aria-pressed'), 'true');
+    assert.equal((await due(a.context)).card, null);
+    await a.page.getByRole('button', { name: 'Start one new card', exact: true }).click();
+    await visible(a.page, '#due-question', first.front);
+    const b = await profile();
+    await b.page.getByRole('button', { name: 'Longer (30 min)', exact: true }).click();
+    assert.equal(await b.page.getByRole('button', { name: 'Longer (30 min)', exact: true }).getAttribute('aria-pressed'), 'true');
+    await visible(b.page, '#due-question', first.front);
+    assert.equal((await due(b.context)).card.id, String(first.id));
+    await a.page.getByRole('button', { name: 'Show answer', exact: true }).click();
+    await visible(a.page, '#due-answer', first.back);
+    const review = a.page.waitForResponse(response => new URL(response.url()).pathname === '/api/srs/due/reviews');
+    await a.page.getByRole('button', { name: 'Wrong', exact: true }).click();
+    assert.equal((await review).status(), 200);
+    const waiting = await due(a.context);
+    assert.equal(waiting.card, null);
+    assert.ok(Date.parse(waiting.next_due_at) > Date.now());
+
+    const reloaded = b.page.waitForResponse(response => new URL(response.url()).pathname === '/api/srs/due');
+    await b.page.reload();
+    assert.equal((await reloaded).status(), 200);
+    await b.page.getByRole('button', { name: 'Longer (30 min)', exact: true }).click();
+    assert.equal(await b.page.getByRole('button', { name: 'Longer (30 min)', exact: true }).getAttribute('aria-pressed'), 'true');
+    assert.equal(await b.page.getByRole('button', { name: 'Show answer', exact: true }).isVisible(), false);
+    assert.equal(await b.page.getByRole('button', { name: 'Start one new card', exact: true }).isVisible(), true);
+    assert.deepEqual(await due(b.context), waiting);
+    console.log('Chrome profiles share Due Today; neither session length starts new cards or reveals a future review.');
+  } finally {
+    try { await browser?.close(); }
+    finally {
+      await app?.stop();
+      await rm(scratch, { recursive: true, force: true });
+    }
+  }
+});

@@ -12,7 +12,7 @@ type Review = NonNullable<ReturnType<typeof reviewFields>>;
 
 const filename = 'custom-study.sqlite3';
 
-function deckRow(db: DatabaseSync, id: string) {
+export function customDeckRow(db: DatabaseSync, id: string) {
   return db.prepare('SELECT revision, body FROM custom_decks WHERE deck_id = ?').get(id) as DeckRow | undefined;
 }
 
@@ -22,10 +22,10 @@ function firstUnreviewed(db: DatabaseSync, deck: CustomDeck) {
   return deck.cards.find(card => card.archived !== true && !reviewed.has(card.id)) ?? null;
 }
 
-export function customStudyRepository(directory: string) {
+export function customStudyTransactions(directory: string) {
   const configured = checkedDatabase(directory, filename);
 
-  function transact<T>(create: boolean, operation: (db: DatabaseSync) => T): T | undefined {
+  return function transact<T>(create: boolean, operation: (db: DatabaseSync) => T): T | undefined {
     const path = checkedDatabase(dirname(configured), filename);
     if (path !== configured) throw new Error('The study data directory changed.');
     if (!create && !lstatSync(path, { throwIfNoEntry: false })) return;
@@ -57,8 +57,11 @@ export function customStudyRepository(directory: string) {
     } finally {
       db.close();
     }
-  }
+  };
+}
 
+export function customStudyRepository(directory: string) {
+  const transact = customStudyTransactions(directory);
   return {
     list() {
       return transact(false, db => db.prepare('SELECT deck_id, title_json FROM custom_decks ORDER BY rowid').all()
@@ -66,7 +69,7 @@ export function customStudyRepository(directory: string) {
     },
     import(incoming: Parameters<typeof mergeCustomDeck>[1]) {
       return transact(true, db => {
-        const row = deckRow(db, incoming.id);
+        const row = customDeckRow(db, incoming.id);
         const before = row ? JSON.parse(row.body) as CustomDeck : undefined;
         const { deck, stored, changed } = mergeCustomDeck(before, incoming);
         if (!row) {
@@ -81,7 +84,7 @@ export function customStudyRepository(directory: string) {
     },
     next(id: string) {
       return transact(false, db => {
-        const row = deckRow(db, id);
+        const row = customDeckRow(db, id);
         if (!row) return;
         return { deck_id: id, revision: row.revision, card: firstUnreviewed(db, JSON.parse(row.body) as CustomDeck) };
       });
@@ -90,7 +93,7 @@ export function customStudyRepository(directory: string) {
       const { deck_id, card_id, request_id, rating, expectedRevision } = review;
       const stale = () => new StudyConflict('The review is stale. Fetch the current card before rating.');
       const receipt = transact(false, db => {
-        const row = deckRow(db, deck_id);
+        const row = customDeckRow(db, deck_id);
         if (!row) throw stale();
         const revision = expectedRevision + 1;
         const previous = db.prepare('SELECT revision, card_id, rating FROM custom_reviews WHERE deck_id = ? AND request_id = ?')

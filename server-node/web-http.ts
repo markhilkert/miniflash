@@ -85,7 +85,9 @@ export function registerWebRoutes(app: FastifyInstance, { studyEnabled }: { stud
     routes.push({ path: '/', asset: 'index.html', type: html });
     if (studyEnabled) {
       routes.push({ path: '/study', asset: 'study.html', type: html },
-        { path: '/study.js', asset: 'study.js', type: js });
+        { path: '/study.js', asset: 'study.js', type: js },
+        { path: '/due', asset: 'due.html', type: html },
+        { path: '/due.js', asset: 'due.js', type: js });
     }
     for (const { path, asset, type } of routes) {
       const handler = async (_request: unknown, reply: FastifyReply) => {

@@ -18,7 +18,11 @@ Add `--study-data-dir` to enable the separate **Server study** screen. You can r
 
 Import UTF-8 JSON up to 20 MiB, with a stable `deck_id` and a stable `id` on every card (at most 256 UTF-8 bytes per ID); see [the JSON format](FLASHCARD_FORMAT.md). Reimport the same deck ID to append new cards or update metadata and archive state without losing existing reviews. Omitted cards stay as they were, and omitting `archived` preserves its previous value. Use `archived: false` to restore a card. A changed question, answer, or explicitly different content format under an existing ID is rejected; give rewritten material a new ID.
 
-Server study is a one-pass queue, not spaced repetition. A lost rating response can be retried without double-grading; a stale card must be refreshed before sending a different rating. Cram decks and history stay in the browser. They are not uploaded or merged into Server study. Use a separate data directory for each server. This test server is loopback-only; other devices are not wired up yet.
+**Due Today** is the spaced-repetition screen for either the bundled sample or a server-imported deck. Quick (2 min) and Longer (30 min) use the same server queue. Only reviews ready at the server's current time are offered. If none are ready, you can see the next review time or choose **Start one new card** explicitly. Choosing a longer session never pulls a future review forward.
+
+Due Today starts with fresh scheduling memory. Existing one-pass ratings remain in Server study, and browser Cram history and decks are not uploaded or merged. A lost rating response can be retried without double-grading; a stale card must be refreshed before rating again. Use a separate data directory for each server. This test server is loopback-only; other devices are not wired up yet.
+
+The scheduler uses `ts-fsrs` 6.0.0 with the FSRS-7 model and its preset weights, 90% target retention, fixed 1-minute/10-minute learning steps, a 10-minute relearning step, and interval fuzzing and model override of these steps initially off. Each stored scheduling state records the policy version. Changing that version requires an explicit schedule migration; the server will not silently reinterpret older FSRS memory. **Wrong / Hard / Medium / Easy** map to FSRS **Again / Hard / Good / Easy**. Readiness is compared as UTC instants, with review times presented in the browser's local time.
 
 After selecting the Node and Bun versions pinned in `mise.toml`, install the locked dependencies from `server-node/`:
 

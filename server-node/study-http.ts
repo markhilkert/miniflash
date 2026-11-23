@@ -11,7 +11,7 @@ function fail(reply: FastifyReply, status: number, error: string) {
   return reply.code(status).send({ error });
 }
 
-export function readReviewBody(body: Buffer): unknown {
+export function readReviewBody(body: Buffer, revisionKind: 'integer' | 'opaque' = 'integer'): unknown {
   // JSON.parse validates the grammar. The token scan recognizes object key
   // strings, including escaped spellings, before JSON.parse's last-key-wins
   // result can hide an ambiguous request. Reviews only permit scalar fields.
@@ -24,7 +24,7 @@ export function readReviewBody(body: Buffer): unknown {
     const key = JSON.parse(token.slice(0, -1)) as string;
     if (keys.has(key)) throw new Error('Duplicate JSON key.');
     keys.add(key);
-    if (key === 'revision' && !/^-?\d+\s*[,}]/.test(text.slice(match.index + token.length).trimStart())) {
+    if (revisionKind === 'integer' && key === 'revision' && !/^-?\d+\s*[,}]/.test(text.slice(match.index + token.length).trimStart())) {
       throw new Error('Revision must be a JSON integer.');
     }
   }
