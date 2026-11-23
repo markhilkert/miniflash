@@ -17,7 +17,7 @@ const plain = 'text/plain; charset=utf-8';
 const assets: [string, string][] = [
   ['index.html', html], ['renderer-tests.html', html],
   ['style.css', css], ['vendor/github-dark-editor.css', css],
-  ...['app', 'deck-update', 'handoff', 'renderer', 'session', 'validation',
+  ...['app', 'deck-update', 'handoff', 'renderer', 'session', 'study-nav', 'validation',
       'vendor/highlight', 'vendor/marked', 'vendor/purify'].map(name => [name + '.js', js] as [string, string]),
   ...['DOMPURIFY-LICENSE', 'HIGHLIGHT-LICENSE', 'MARKED-LICENSE', 'README.txt']
     .map(name => ['vendor/' + name, plain] as [string, string]),
@@ -41,7 +41,7 @@ async function readProjectFile(relative: string) {
   }
 }
 
-export function registerWebRoutes(app: FastifyInstance) {
+export function registerWebRoutes(app: FastifyInstance, { studyEnabled }: { studyEnabled: boolean }) {
   app.register(async scope => {
     scope.addHook('onRequest', async (request, reply) => {
       reply.header('Cache-Control', 'no-store').header('X-Content-Type-Options', 'nosniff');
@@ -81,13 +81,18 @@ export function registerWebRoutes(app: FastifyInstance) {
       return fail(reply, 400, 'Invalid import request JSON.');
     });
 
-    for (const [asset, type] of assets) {
+    const routes = assets.map(([asset, type]) => ({ path: '/' + asset, asset, type }));
+    routes.push({ path: '/', asset: 'index.html', type: html });
+    if (studyEnabled) {
+      routes.push({ path: '/study', asset: 'study.html', type: html },
+        { path: '/study.js', asset: 'study.js', type: js });
+    }
+    for (const { path, asset, type } of routes) {
       const handler = async (_request: unknown, reply: FastifyReply) => {
         try { return reply.type(type).send(await readProjectFile('static/' + asset)); }
         catch { return fail(reply, 404, 'Not found.'); }
       };
-      scope.get('/' + asset, { exposeHeadRoute: true }, handler);
-      if (asset === 'index.html') scope.get('/', { exposeHeadRoute: true }, handler);
+      scope.get(path, { exposeHeadRoute: true }, handler);
     }
 
     scope.get(examplePath, async (request, reply) => {

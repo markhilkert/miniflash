@@ -12,8 +12,8 @@ import { test } from 'node:test';
 const root = new URL('../', import.meta.url);
 
 async function start(data, port = 0) {
-  const server = spawn(process.execPath, ['server-node/main.ts', '--port', String(port), '--study-data-dir', data],
-    { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] });
+  const server = spawn(process.execPath, ['server-node/main.ts', '--port', String(port),
+    ...(data ? ['--study-data-dir', data] : [])], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] });
   const ended = once(server, 'close').catch(() => []);
   async function stop() {
     if (server.exitCode === null && server.signalCode === null) server.kill();
@@ -108,8 +108,13 @@ test('server study passes one real rating between independent Chrome profiles, w
       await page.getByRole('link', { name: 'Server study', exact: true }).click();
       await page.waitForURL(origin + '/study');
       await visible(page, '#study-question', first.front);
-      await page.getByRole('button', { name: 'Show answer', exact: true }).click();
+      const reveal = page.getByRole('button', { name: 'Show answer', exact: true });
+      await reveal.focus();
+      await page.keyboard.press('Enter');
       await visible(page, '#study-answer', first.back);
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'study-answer');
+      await page.keyboard.press('Tab');
+      assert.equal(await page.evaluate(() => document.activeElement.dataset.studyRating), 'wrong');
     }
     await openStudy(a);
     await openStudy(b);
@@ -156,6 +161,24 @@ test('server study passes one real rating between independent Chrome profiles, w
       assert.equal(rows[0].card_id, String(first.id));
       assert.equal(rows[0].rating, 'medium');
     } finally { db.close(); }
+    await server.stop();
+    // A changed bundled queue must not offer an endless refresh loop. This is
+    // exclusively the temporary synthetic database, after checking its true rating.
+    const divergent = new DatabaseSync(join(data, 'study.sqlite3'));
+    try { divergent.prepare('UPDATE study_queue SET deck_key = ?').run('synthetic-different-queue'); }
+    finally { divergent.close(); }
+    server = await start(data, port);
+    const mismatch = b.page.waitForResponse(response => new URL(response.url()).pathname === '/api/srs/next');
+    await b.page.reload();
+    assert.equal((await mismatch).status(), 409);
+    await visible(b.page, '#study-status', 'does not match the bundled sample');
+    assert.equal(await b.page.getByRole('button', { name: 'Refresh server card', exact: true }).isVisible(), false);
+
+    await server.stop();
+    server = await start(undefined, port);
+    const disabled = await profile();
+    assert.equal((await disabled.context.request.head(origin + '/study')).status(), 404);
+    assert.equal(await disabled.page.getByRole('link', { name: 'Server study', exact: true }).isVisible(), false);
     assert.deepEqual(pageErrors, []);
     assert.deepEqual(external, []);
     assert.equal(studyRequests.includes('/api/check-answer'), false);

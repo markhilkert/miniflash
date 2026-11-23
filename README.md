@@ -14,7 +14,9 @@ For local testing of server-side persistence, run `python3 server.py --study-dat
 
 The Node server serves the same local browser UI and bundled synthetic deck. It supports native JSON decks and plain-text, TSV, and CSV imports, including Anki's plain-text exports. Snapshot backups are still handled entirely in the browser. Use Python for binary Anki packages (`.apkg`/`.colpkg`), optional Luna feedback, or JSON containing fractional, exponent-form, or out-of-range numbers. Write IDs as strings for large identifiers; Node numeric values must be integers within ±9,007,199,254,740,991. The Node server is loopback-only.
 
-The one-pass study API is opt-in with `--study-data-dir`. Use a separate study data directory for each server; database interchange is not part of this slice. The browser Cram workflow is unchanged. No time-based scheduling is implemented.
+Add `--study-data-dir` to enable the separate **Server study** screen. Open that link from Cram to review the bundled synthetic deck once. Progress is recorded on the Node server, so another browser connected to the same origin sees the next card. If a rating response is lost, the retry resends the same request; if another browser advances first, refresh the server card before rating again.
+
+Cram, imported decks, and local rating history stay in your existing browser storage. They are neither uploaded nor merged into Server study. Use a separate study data directory for each server; database interchange and time-based scheduling are not implemented.
 
 After selecting the Node and Bun versions pinned in `mise.toml`, install the locked dependencies from `server-node/`:
 
@@ -83,3 +85,5 @@ node tests/session.test.js
 ```
 
 For manual rendering checks, open `/renderer-tests.html` while the local server is running. Browser layout, keyboard focus, and file-picker behavior need browser testing.
+
+The optional two-profile Chromium acceptance test uses a sandboxed installed Chrome and Playwright-core (verified with 1.65.1). Set `FLASH_ME_CHROME` to the Chrome executable and `FLASH_ME_PLAYWRIGHT_MODULE` to the absolute path to Playwright-core's `index.mjs` in a separate temporary install, then run `mise exec -- node --test tests/browser-study.test.mjs`. The test starts and stops its own loopback server and uses fresh browser contexts plus synthetic temporary data, not your Cram history.

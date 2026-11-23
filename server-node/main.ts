@@ -14,9 +14,10 @@ const app = fastify({
   logger: false, trustProxy: false, exposeHeadRoutes: false,
   connectionTimeout: 5000, requestTimeout: 5000,
 });
-registerWebRoutes(app);
-if (values['study-data-dir'] !== undefined) {
-  registerStudyRoutes(app, values['study-data-dir']);
+const studyDirectory = values['study-data-dir'];
+registerWebRoutes(app, { studyEnabled: studyDirectory !== undefined });
+if (studyDirectory !== undefined) {
+  registerStudyRoutes(app, studyDirectory);
 }
 await app.listen({ host: '127.0.0.1', port });
 const address = app.server.address();

@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Server study · Flash Me</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/study.js" defer></script>
+</head>
+<body>
+  <div class="shell">
+    <header><a class="brand" href="/">✳ <span>flash me</span></a><a href="/">Back to Cram</a></header>
+    <main class="server-study">
+      <h1>Server study</h1>
+      <p>One pass through the bundled Ruby sample. Ratings are saved on this local server and shared across browsers that use it. This is not spaced repetition; imported decks and Cram progress stay in Cram.</p>
+      <p id="study-status" role="status" tabindex="-1">Loading server card…</p>
+      <section class="card" id="study-card" aria-label="Sample card" hidden>
+        <div class="eyebrow">QUESTION</div>
+        <div class="content" id="study-question"></div>
+        <div id="study-answer-panel" hidden>
+          <div class="answer-rule"></div>
+          <div class="eyebrow">ANSWER</div>
+          <div class="content" id="study-answer" tabindex="-1"></div>
+        </div>
+      </section>
+      <div class="actions server-study-actions">
+        <button type="button" id="study-reveal" class="primary" hidden>Show answer</button>
+        <button type="button" class="rating" data-study-rating="wrong" hidden>Wrong</button>
+        <button type="button" class="rating" data-study-rating="hard" hidden>Hard</button>
+        <button type="button" class="rating" data-study-rating="medium" hidden>Medium</button>
+        <button type="button" class="rating" data-study-rating="easy" hidden>Easy</button>
+        <button type="button" id="study-retry" class="primary" hidden>Retry rating</button>
+        <button type="button" id="study-refresh" class="primary" hidden>Refresh server card</button>
+      </div>
+    </main>
+  </div>
+</body>
+</html>
