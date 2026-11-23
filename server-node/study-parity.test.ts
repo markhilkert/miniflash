@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
+import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { request } from 'node:http';
@@ -144,3 +145,71 @@ for (const [label, command] of Object.entries(backends)) {
     }
   });
 }
+
+// The same visible consumer and import payloads are sent to both real servers.
+test('Fastify serves the unchanged app and bundled deck without exposing repository files', async () => {
+  const python = await start(backends.Python);
+  let node: Awaited<ReturnType<typeof start>> | undefined;
+  try {
+    node = await start(backends.Node);
+    for (const path of ['/', '/style.css', '/app.js', '/session.js', '/handoff.js',
+      '/renderer-tests.html', '/vendor/github-dark-editor.css', '/vendor/marked.js']) {
+      const reference = await send(python.port, path);
+      assert.equal(reference.code, 200, path);
+      assert.equal(typeof reference.body, 'string', path);
+      const actual = await send(node.port, path);
+      assert.equal(actual.code, 200, path);
+      assert.equal(typeof actual.body, 'string', path);
+      const digest = (body: unknown) => createHash('sha256').update(String(body)).digest('hex');
+      assert.equal(digest(actual.body), digest(reference.body), path);
+    }
+    const reference = await send(python.port, '/api/example');
+    assert.equal(reference.code, 200);
+    assert.ok((reference.body as { cards: unknown[] }).cards.length > 0);
+    assert.deepEqual(await send(node.port, '/api/example'), reference);
+    for (const path of ['/server.py', '/package.json', '/example_cards.json', '/study.sqlite3', '/vendor/']) {
+      assert.equal((await send(node.port, path)).code, 404, path);
+    }
+    assert.equal((await send(node.port, '/api/example', { headers: { host: 'example.test:' + node.port } })).code, 403);
+  } finally {
+    await node?.stop();
+    await python.stop();
+  }
+});
+
+test('Fastify imports native JSON and quoted Anki plain text like Python without using binary import', async () => {
+  const python = await start(backends.Python);
+  let node: Awaited<ReturnType<typeof start>> | undefined;
+  try {
+    node = await start(backends.Node);
+    const post = (port: number, payload: object, origin = 'http://127.0.0.1:' + port) => send(port, '/api/import', {
+      body: JSON.stringify(payload), headers: { origin, 'content-type': 'application/json' },
+    });
+    const source = { deck: 'Synthetic café', deck_id: 'synthetic-import', cards: [
+      { id: 7, front: 'Synthetic Q', back: 'Synthetic A', archived: false, tags: ['ruby', 'basics'], topic: null },
+    ] };
+    const rows = '\uFEFF#separator:Tab\r\n#html:true\r\n#tags column:3\r\n"first, question\ncontinues"\t"<b>answer</b>"\ttag\r\n';
+    for (const payload of [
+      { filename: 'example.json', text: JSON.stringify(source) },
+      { filename: 'notes.txt', text: rows },
+      { filename: 'cards.csv', text: '"Question, with comma","Quoted ""answer"""\r\n' },
+    ]) {
+      const reference = await post(python.port, payload);
+      assert.equal(reference.code, 200, payload.filename);
+      const actual = await post(node.port, payload);
+      assert.equal(actual.code, 200, payload.filename);
+      assert.deepEqual(actual, reference, payload.filename);
+    }
+    const invalid = { filename: 'invalid.json', text: '{"cards":[{"front":"A","back":""}]}' };
+    for (const port of [python.port, node.port]) {
+      assert.equal((await post(port, invalid)).code, 400);
+      assert.equal((await post(port, { filename: 'example.json', text: JSON.stringify(source) }, 'https://example.test')).code, 403);
+    }
+    const unsupported = await post(node.port, {filename:'not-a-deck.apkg', base64:'c3ludGhldGlj'});
+    assert.equal(unsupported.code, 415);
+    assert.match(String((unsupported.body as { error: string }).error), /Python/i);
+  } finally {
+    await node?.stop();
+    await python.stop();
+  }
+});
