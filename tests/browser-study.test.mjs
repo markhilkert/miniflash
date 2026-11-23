@@ -1,0 +1,170 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { existsSync } from 'node:fs';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { DatabaseSync } from 'node:sqlite';
+import { test } from 'node:test';
+
+const root = new URL('../', import.meta.url);
+
+async function start(data, port = 0) {
+  const server = spawn(process.execPath, ['server-node/main.ts', '--port', String(port), '--study-data-dir', data],
+    { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] });
+  const ended = once(server, 'close').catch(() => []);
+  async function stop() {
+    if (server.exitCode === null && server.signalCode === null) server.kill();
+    await ended;
+  }
+  try {
+    let output = '';
+    server.stderr.resume();
+    const listenPort = await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('Local server did not start')), 5000);
+      const fail = error => { clearTimeout(timer); reject(error); };
+      server.once('close', () => fail(new Error('Local server quit before listening')));
+      server.once('error', fail);
+      server.stdout.on('data', bytes => {
+        output += bytes;
+        const match = /http:\/\/localhost:(\d+)/.exec(output);
+        if (match) { clearTimeout(timer); resolve(Number(match[1])); }
+      });
+    });
+    return { port: listenPort, stop };
+  } catch (error) {
+    await stop();
+    throw error;
+  }
+}
+
+async function visible(page, selector, text) {
+  await page.locator(selector).filter({ hasText: text }).waitFor({ state: 'visible' });
+}
+
+test('server study passes one real rating between independent Chrome profiles, with Cram unchanged', { timeout: 45000 }, async () => {
+  const module = process.env.FLASH_ME_PLAYWRIGHT_MODULE;
+  const executable = process.env.FLASH_ME_CHROME;
+  assert.ok(module && executable, 'Provide Playwright-core index.mjs and a Chrome executable with FLASH_ME_PLAYWRIGHT_MODULE and FLASH_ME_CHROME.');
+  const { chromium } = await import(pathToFileURL(module).href);
+  const scratch = await mkdtemp(join(tmpdir(), 'flash-me-study-browser-'));
+  const data = join(scratch, 'study');
+  let browser;
+  let server;
+  try {
+    server = await start(data);
+    const origin = 'http://127.0.0.1:' + server.port;
+    browser = await chromium.launch({ executablePath: executable, headless: true,
+      chromiumSandbox: true, timeout: 10000, args: ['--disable-background-networking'] });
+    console.log('Chrome ' + browser.version());
+    const pageErrors = [];
+    const external = [];
+    const studyRequests = [];
+    async function profile() {
+      const context = await browser.newContext({ serviceWorkers: 'block' });
+      const page = await context.newPage();
+      page.setDefaultTimeout(4000);
+      await context.route('**/*', route => {
+        if (new URL(route.request().url()).origin !== origin) {
+          external.push(new URL(route.request().url()).protocol);
+          return route.abort();
+        }
+        return route.continue();
+      });
+      page.on('pageerror', error => pageErrors.push(error.message));
+      page.on('request', request => {
+        const path = new URL(request.url()).pathname;
+        if (path.startsWith('/api/srs/') || path === '/api/check-answer') studyRequests.push(path);
+      });
+      assert.equal((await page.goto(origin + '/')).status(), 200);
+      return { context, page };
+    }
+    const a = await profile();
+    const b = await profile();
+    const sample = JSON.parse(await readFile(new URL('../example_cards.json', import.meta.url), 'utf8'));
+    const [first, second] = sample.cards.filter(card => !card.archived);
+    assert.ok(first && second);
+    const cramDeck = { deck: 'Synthetic browser-only practice', deck_id: 'qa-browser-only',
+      cards: [{ id: 'local-only', front: 'Local-only practice question', back: 'Local-only practice answer' }] };
+    const chosen = a.page.waitForEvent('filechooser');
+    await a.page.getByRole('button', { name: '+ Import', exact: true }).click();
+    await (await chosen).setFiles({ name: 'synthetic-cram.json', mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify(cramDeck)) });
+    await visible(a.page, '#front', cramDeck.cards[0].front);
+    await a.page.getByRole('button', { name: /Show answer/ }).click();
+    await a.page.getByRole('button', { name: /^Easy/ }).click();
+    await visible(a.page, '#message', 'rated Easy');
+    const snapshot = await a.page.evaluate(() => localStorage.getItem('flash-me-v1'));
+    const original = JSON.parse(snapshot);
+    assert.equal(original.progress[original.active]['local-only'].events.length, 1);
+    assert.equal(await b.page.evaluate(() => localStorage.getItem('flash-me-v1')), null);
+    assert.deepEqual(studyRequests, []);
+    assert.equal(existsSync(data), false);
+
+    async function openStudy({ page }) {
+      await page.getByRole('link', { name: 'Server study', exact: true }).waitFor({ state: 'visible' });
+      await page.getByRole('link', { name: 'Server study', exact: true }).click();
+      await page.waitForURL(origin + '/study');
+      await visible(page, '#study-question', first.front);
+      await page.getByRole('button', { name: 'Show answer', exact: true }).click();
+      await visible(page, '#study-answer', first.back);
+    }
+    await openStudy(a);
+    await openStudy(b);
+
+    // The server commits, but the first browser loses the acknowledgement.
+    let sent;
+    await a.page.route('**/api/srs/reviews', async route => {
+      sent = route.request().postDataJSON();
+      const response = await route.fetch();
+      assert.equal(response.status(), 200);
+      await route.abort('failed');
+    }, { times: 1 });
+    await a.page.getByRole('button', { name: 'Medium', exact: true }).click();
+    const retry = a.page.getByRole('button', { name: 'Retry rating', exact: true });
+    await retry.waitFor({ state: 'visible' });
+    const retryPosted = a.page.waitForRequest(request => new URL(request.url()).pathname === '/api/srs/reviews' && request.method() === 'POST');
+    await retry.click();
+    assert.deepEqual((await retryPosted).postDataJSON(), sent);
+    await visible(a.page, '#study-question', second.front);
+
+    // Profile B still has its old card and cannot overwrite A's result.
+    const conflict = b.page.waitForResponse(response => new URL(response.url()).pathname === '/api/srs/reviews');
+    await b.page.getByRole('button', { name: 'Wrong', exact: true }).click();
+    assert.equal((await conflict).status(), 409);
+    await visible(b.page, '#study-status', /changed|moved on|stale/i);
+    await b.page.getByRole('button', { name: 'Refresh server card', exact: true }).click();
+    await visible(b.page, '#study-question', second.front);
+
+    const port = server.port;
+    await server.stop();
+    server = await start(data, port);
+    await b.page.reload();
+    await visible(b.page, '#study-question', second.front);
+    await a.page.getByRole('link', { name: 'Back to Cram', exact: true }).click();
+    await visible(a.page, '#deck-title', cramDeck.deck);
+    assert.equal(await a.page.evaluate(() => localStorage.getItem('flash-me-v1')), snapshot);
+    assert.equal(await b.page.evaluate(() => localStorage.getItem('flash-me-v1')), null);
+
+    const db = new DatabaseSync(join(data, 'study.sqlite3'), { readOnly: true });
+    try {
+      const rows = db.prepare('SELECT revision, card_id, rating FROM study_reviews').all();
+      assert.equal(rows.length, 1);
+      assert.equal(rows[0].revision, 1);
+      assert.equal(rows[0].card_id, String(first.id));
+      assert.equal(rows[0].rating, 'medium');
+    } finally { db.close(); }
+    assert.deepEqual(pageErrors, []);
+    assert.deepEqual(external, []);
+    assert.equal(studyRequests.includes('/api/check-answer'), false);
+    console.log('Two isolated profiles; one SQLite rating; retry reused payload; stale write rejected; restart retained next card; Cram unchanged.');
+  } finally {
+    try { await browser?.close(); }
+    finally {
+      await server?.stop();
+      await rm(scratch, { recursive: true, force: true });
+    }
+  }
+});
