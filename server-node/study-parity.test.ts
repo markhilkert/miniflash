@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -15,8 +15,20 @@ const backends = {
   Node: [process.execPath, 'server-node/main.ts'],
 } as const;
 
-async function start(command: readonly [string, ...string[]], dataDir?: string) {
-  const child = spawn(command[0], [...command.slice(1), '--port', '0',
+async function start(command: readonly [string, ...string[]], dataDir?: string, clock?: string) {
+  // Test-only clock injection into an actual Node process. Timers and OS time
+  // are unchanged; the application has no public virtual-clock option.
+  const prelude = `
+    import { readFileSync } from 'node:fs';
+    const NativeDate = globalThis.Date;
+    const current = () => Number(readFileSync(${JSON.stringify(clock)}, 'utf8'));
+    globalThis.Date = class TestDate extends NativeDate {
+      constructor(...args) { super(...(args.length ? args : [current()])); }
+      static now() { return current(); }
+    };
+  `;
+  const testClock = clock ? ['--import', 'data:text/javascript;base64,' + Buffer.from(prelude).toString('base64')] : [];
+  const child = spawn(command[0], [...testClock, ...command.slice(1), '--port', '0',
     ...(dataDir ? ['--study-data-dir', dataDir] : [])], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] });
   const exited = once(child, 'close').catch(() => []);
   const stop = async () => {
@@ -259,6 +271,101 @@ test('Node custom study rejects invalid imports and keeps independent persisted 
     assert.deepEqual(await post('/api/srs/custom/reviews', rating), receipt);
     assert.deepEqual(await next(a.deck_id), completed);
     assert.deepEqual(progress(await next(b.deck_id)), other);
+  } finally {
+    await app?.stop();
+    await rm(base, { recursive: true, force: true });
+  }
+});
+
+test('Due Today requires explicit new cards and serves FSRS learning steps only at server time', async () => {
+  const base = await mkdtemp(join(tmpdir(), 'flash-me-fsrs-'));
+  const directory = join(base, 'study');
+  const clock = join(base, 'clock-ms');
+  let now = Date.parse('2026-11-23T23:59:30.000Z');
+  let app: Awaited<ReturnType<typeof start>> | undefined;
+  const advance = async (nextTime: number) => { now = nextTime; await writeFile(clock, String(now)); };
+  try {
+    await advance(now);
+    app = await start(backends.Node, directory, clock);
+    const port = () => app!.port;
+    const query = '?source=custom&deck_id=synthetic-fsrs';
+    const post = (path: string, body: object) => send(port(), path, {
+      body: JSON.stringify(body), headers: { origin: 'http://127.0.0.1:' + port(), 'content-type': 'application/json' },
+    });
+    const fixture = { deck: 'Synthetic learning', deck_id: 'synthetic-fsrs', cards: [
+      { id: 'learn-1', front: 'Synthetic learning question', back: 'Synthetic learning answer' },
+      { id: 'learn-2', front: 'Synthetic unstarted question', back: 'Synthetic unstarted answer' },
+    ] };
+    assert.equal((await post('/api/srs/decks', fixture)).code, 200);
+    const legacy = await send(port(), '/api/srs/custom/next?deck_id=synthetic-fsrs');
+    const oldReview = { deck_id: fixture.deck_id, card_id: 'learn-1', revision: progress(legacy).revision,
+      request_id: 'legacy-one-pass', rating: 'easy' };
+    assert.equal((await post('/api/srs/custom/reviews', oldReview)).code, 200);
+
+    type Due = { revision: string; card: { id: string } | null; due_now: number; new_remaining: number; next_due_at: string | null };
+    async function due() {
+      const response = await send(port(), '/api/srs/due' + query);
+      assert.equal(response.code, 200);
+      const data = response.body as Due;
+      assert.equal(typeof data.revision, 'string');
+      return data;
+    }
+    const grade = (revision: string, request_id: string, rating: string) =>
+      post('/api/srs/due/reviews' + query, { deck_id: fixture.deck_id, card_id: 'learn-1', revision, request_id, rating });
+    const initial = await due();
+    assert.equal(initial.card, null);
+    assert.equal(initial.due_now, 0);
+    assert.equal(initial.new_remaining, 2);
+    assert.equal(initial.next_due_at, null);
+
+    assert.equal((await post('/api/srs/due/start' + query, { revision: initial.revision })).code, 200);
+    const opened = await due();
+    assert.equal(opened.card?.id, 'learn-1');
+    assert.equal(opened.due_now, 1);
+    assert.equal(opened.new_remaining, 1);
+    assert.equal((await post('/api/srs/due/start' + query, { revision: opened.revision })).code, 409);
+
+    const wrong = await grade(opened.revision, 'fsrs-wrong-once', 'wrong');
+    assert.equal(wrong.code, 200);
+    const waiting = await due();
+    const firstDue = now + 60_000;
+    assert.equal(waiting.card, null);
+    assert.equal(waiting.due_now, 0);
+    assert.equal(waiting.next_due_at, new Date(firstDue).toISOString());
+    assert.deepEqual(await grade(opened.revision, 'fsrs-wrong-once', 'wrong'), wrong);
+    assert.equal((await grade(waiting.revision, 'fsrs-from-early-client', 'easy')).code, 409);
+    assert.deepEqual(await due(), waiting);
+
+    await app.stop();
+    app = await start(backends.Node, directory, clock);
+    assert.deepEqual(await due(), waiting);
+    await advance(firstDue - 1);
+    assert.equal((await due()).card, null);
+    await advance(firstDue);
+    const ready = await due();
+    assert.equal(ready.card?.id, 'learn-1');
+    assert.equal(ready.due_now, 1);
+    assert.equal((await grade(opened.revision, 'fsrs-stale-other-profile', 'easy')).code, 409);
+    assert.equal((await grade(ready.revision, 'fsrs-good-once', 'medium')).code, 200);
+    const secondDue = now + 600_000;
+    assert.equal((await due()).next_due_at, new Date(secondDue).toISOString());
+
+    await advance(secondDue);
+    const learning = await due();
+    assert.equal(learning.card?.id, 'learn-1');
+    assert.equal((await grade(learning.revision, 'fsrs-graduate', 'medium')).code, 200);
+    const graduated = await due();
+    assert.equal(graduated.card, null);
+    assert.ok(Date.parse(graduated.next_due_at!) >= now + 86_400_000);
+    assert.equal(progress(await send(port(), '/api/srs/custom/next?deck_id=synthetic-fsrs')).card.id, 'learn-2');
+
+    const archive = { ...fixture, cards: [{ ...fixture.cards[0], archived: true }] };
+    assert.equal((await post('/api/srs/decks', archive)).code, 200);
+    const archived = await due();
+    assert.equal(archived.next_due_at, null);
+    assert.equal(archived.new_remaining, 1);
+    assert.equal((await post('/api/srs/decks', { ...archive, cards: [{ ...fixture.cards[0], archived: false }] })).code, 200);
+    assert.equal((await due()).next_due_at, graduated.next_due_at);
   } finally {
     await app?.stop();
     await rm(base, { recursive: true, force: true });
