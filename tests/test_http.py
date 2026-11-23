@@ -4,6 +4,7 @@ import io
 import json
 from pathlib import Path
 import sys
+from tempfile import TemporaryDirectory
 import unittest
 from functools import partial
 
@@ -18,10 +19,11 @@ from test_anki import package  # noqa: E402
 
 
 class HandlerTests(unittest.TestCase):
-    def post(self, payload, *, path='/api/import', origin=None, host='localhost:8765', length=None, mime='application/json'):
+    def post(self, payload, *, path='/api/import', origin=None, host='localhost:8765',
+             length=None, mime='application/json', server=None):
         handler = object.__new__(Handler)
         handler.path = path
-        handler.server = SimpleNamespace(server_port=8765)
+        handler.server = server if server is not None else SimpleNamespace(server_port=8765)
         handler.connection = SimpleNamespace(settimeout=lambda seconds: None)
         handler.headers = Message()
         handler.headers['Content-Type'] = mime
@@ -39,9 +41,10 @@ class HandlerTests(unittest.TestCase):
         handler.do_POST()
         return {'status': handler.status, 'data': json.loads(handler.wfile.getvalue())}
 
-    def get(self, path):
+    def get(self, path, *, server=None):
         handler = object.__new__(Handler)
         handler.path = path
+        handler.server = server if server is not None else SimpleNamespace(server_port=8765)
         handler.directory = str(ROOT / 'static')
         handler.headers = Message()
         handler.request_version = 'HTTP/1.1'
@@ -132,6 +135,42 @@ class HandlerTests(unittest.TestCase):
         source = json.loads((ROOT / 'example_cards.json').read_text())
         self.assertEqual(handler.response['data']['cards'],
                          [{**card, 'id': str(card['id'])} for card in source['cards']])
+
+    def test_review_advances_to_next_due_card(self):
+        deck = {
+            'deck': 'Synthetic review',
+            'deck_id': 'synthetic-review',
+            'cards': [
+                {'id': 'first', 'front': 'What is 1 + 1?', 'back': '2'},
+                {'id': 'second', 'front': 'What is 1 + 2?', 'back': '3'},
+            ],
+        }
+        with TemporaryDirectory(dir=ROOT) as directory:
+            fixture = Path(directory)
+            deck_root = fixture / 'app'
+            deck_root.mkdir()
+            (deck_root / 'example_cards.json').write_text(json.dumps(deck), encoding='utf-8')
+            study_server = SimpleNamespace(server_port=8765, study_data_dir=fixture / 'study')
+
+            def next_due():
+                handler = self.get('/api/srs/next', server=study_server)
+                fallback = {'status': getattr(handler, 'status', None)}
+                response = getattr(handler, 'response', fallback)
+                self.assertEqual(response['status'], 200, 'The study endpoint should return the next due card')
+                return response['data']
+
+            with patch('server.ROOT', deck_root):
+                current = next_due()
+                self.assertEqual(current['card']['id'], 'first')
+                review = self.post({
+                    'deck_id': deck['deck_id'],
+                    'card_id': current['card']['id'],
+                    'rating': 'easy',
+                    'request_id': 'synthetic-review-1',
+                    'revision': current['revision'],
+                }, path='/api/srs/reviews', origin='http://localhost:8765', server=study_server)
+                self.assertEqual(review['status'], 200)
+                self.assertEqual(next_due()['card']['id'], 'second')
 
     def test_static_root_and_asset_routes(self):
         for path, marker in [('/', b'Flash Me'), ('/renderer-tests.html', b'Renderer verification'), ('/vendor/marked.js', b'Marked')]:
