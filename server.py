@@ -138,13 +138,18 @@ class Handler(SimpleHTTPRequestHandler):
         else:
             super().do_GET()
 
-    def read_local_json(self, purpose, max_bytes):
+    def require_local_host(self):
         port = self.server.server_port
         hosts = {'localhost', '127.0.0.1'} if port == 80 else set()
         hosts.update(f'{host}:{port}' for host in ('localhost', '127.0.0.1'))
         host = self.headers.get('Host')
-        if (self.headers.get_all('Host') != [host] or host not in hosts
-                or self.headers.get_all('Origin') != [f'http://{host}']):
+        if self.headers.get_all('Host') != [host] or host not in hosts:
+            raise RequestError(403, 'Use the current local Flash Me origin.')
+        return host
+
+    def read_local_json(self, purpose, max_bytes):
+        host = self.require_local_host()
+        if self.headers.get_all('Origin') != [f'http://{host}']:
             raise RequestError(403, 'Use the current local Flash Me origin.')
         if self.headers.get_content_type() != 'application/json' or len(self.headers.get_all('Content-Type', [])) != 1:
             raise RequestError(415, 'Use application/json.')
@@ -186,7 +191,10 @@ class Handler(SimpleHTTPRequestHandler):
 
     def handle_study_request(self, *, review=False):
         try:
-            payload = self.read_local_json('review', MAX_REVIEW_BODY) if review else None
+            if review:
+                payload = self.read_local_json('review', MAX_REVIEW_BODY)
+            else:
+                self.require_local_host()
             database = database_path(self.server.study_data_dir, ROOT)
             queue = StudyQueue(database, load_example_deck())
             result = queue.record_review(payload) if review else queue.next_card()

@@ -8,7 +8,7 @@ Run `python3 server.py` with Python 3.9 or newer, then open `http://localhost:87
 
 The standard library supports JSON, text, and legacy Anki packages. Modern Anki packages compressed with Zstandard require Python 3.14 or the optional `zstandard` package. Browser assets are bundled with their notices in `static/vendor/`.
 
-For local testing of server-side persistence, run `python3 server.py --study-data-dir /path/outside/checkout`. This enables a one-pass API for the bundled synthetic deck. `GET /api/srs/next` returns the current card and revision, with a null card once the queue is exhausted. `POST /api/srs/reviews` accepts `deck_id`, `card_id`, `rating`, `request_id`, and `revision` as JSON from the same loopback origin. Reuse the request ID and original fields to retry the same rating. The queue advances in deck order. Time-based eligibility is reserved for a future scheduler.
+For local testing of server-side persistence, run `python3 server.py --study-data-dir /path/outside/checkout`. This enables a local one-pass persistence API for the bundled synthetic deck, not a scheduling engine. `GET /api/srs/next` returns the current card and revision, with a null card once the queue is exhausted. It requires the local loopback Host but does not require an Origin header. `POST /api/srs/reviews` accepts `deck_id`, `card_id`, `rating`, `request_id`, and `revision` as JSON from the same loopback origin. A successful review returns the new revision; reusing the original request ID and fields returns the same receipt even after the queue advances. The queue advances in deck order. Time-based eligibility is reserved for a future scheduler.
 
 ## Study and edit cards
 
