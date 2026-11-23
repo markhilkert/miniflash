@@ -1,0 +1,18 @@
+import { parseArgs } from 'node:util';
+import fastify from 'fastify';
+
+const { values } = parseArgs({
+  options: { port: { type: 'string', default: '8765' }, 'study-data-dir': { type: 'string' } },
+});
+const port = Number(values.port);
+if (!/^\d+$/.test(values.port) || !Number.isInteger(port) || port > 65535) {
+  throw new Error('Choose a port from 0 to 65535.');
+}
+const app = fastify({ logger: false, trustProxy: false });
+await app.listen({ host: '127.0.0.1', port });
+const address = app.server.address();
+if (typeof address !== 'object' || address === null) throw new Error('No TCP listener.');
+console.log(`Flash Me Node → http://localhost:${address.port}`);
+for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+  process.once(signal, () => { void app.close(); });
+}

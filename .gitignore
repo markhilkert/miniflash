@@ -19,3 +19,5 @@ flash-me-backup*.json
 *.sqlite3-*
 *.db
 *.db-*
+
+/server-node/node_modules/
