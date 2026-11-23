@@ -66,7 +66,29 @@
 .server-study #study-import-status:empty{margin:0}
 
 .server-study #due-card[hidden]{display:none}
-.server-study #due-question,.server-study #due-answer{white-space:pre-wrap;margin:14px 0 24px}
-.due-session{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin:16px 0;border:1px solid var(--line);border-radius:7px}
-.due-session button{padding:8px 12px;background:#e6eadf;color:var(--ink)}
-.due-session button[aria-pressed="true"]{background:var(--green);color:white}
+.server-study #due-question,.server-study #due-answer{min-width:0;margin:14px 0 24px}
+.due-study .content pre,.due-study .content pre code{white-space:pre;overflow-wrap:normal}
+.due-study .content pre{max-width:100%;overflow-x:auto}
+.due-study .due-intro{color:#637268;line-height:1.65}
+.due-study .server-study-decks{padding:14px;background:#e7ecdf;border:1px solid #c5d0b9;border-radius:10px}
+.due-study .server-study-decks label{font-weight:600}
+.due-study .server-study-decks select{flex:1 1 120px}
+.due-study .server-study-decks button,.due-study .server-study-decks select{min-height:44px}
+.due-study #due-import-status:empty,.due-study #due-catalog-status:empty{margin:0}
+.due-study #due-status{color:#4d6255;margin:23px 0 18px;line-height:1.5}
+.due-study .actions{margin-top:20px}
+.due-study .actions button{min-height:44px}
+.due-study .actions [data-due-rating="wrong"]{background:#efe5db;color:#71492d}
+.due-study .actions [data-due-rating="hard"]{background:#f0eacf;color:#664c1a}
+.due-study .actions [data-due-rating="medium"]{background:#e0ebe5;color:#264c40}
+.due-study .actions [data-due-rating="easy"]{background:var(--green);color:white}
+#due-grade-help{max-width:520px;margin:12px auto 0;color:#4d6255;line-height:1.55}
+#due-grade-help summary{cursor:pointer;padding:8px 0;min-height:44px}
+#due-grade-guide{margin:0 0 8px}
+.due-session-controls{text-align:center;margin-top:10px}
+.due-session-controls button{min-height:44px;padding:10px 16px}
+@media(max-width:650px){
+  .due-study .card{min-height:0;padding:24px 20px}
+  .due-study .actions{gap:8px;margin-top:12px}
+  .due-study .server-study-decks{margin-top:16px}
+}

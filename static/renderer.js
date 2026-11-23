@@ -4,13 +4,24 @@
     const known = hljs.getLanguage(language) ? language : 'plaintext';
     return hljs.highlight(code, {language: known, ignoreIllegals: true}).value;
   }
-  const renderer = new marked.Renderer();
-  renderer.code = ({text, lang}) => {
-    const language = (lang || 'ruby').split(/\s/)[0].toLowerCase();
-    return `<div class="code-language">${escapeHTML(language)}</div><pre><code class="hljs language-${escapeHTML(language)}">${highlighted(text, language)}</code></pre>`;
-  };
-  renderer.codespan = ({text}) => `<code class="hljs inline-code">${highlighted(text, 'ruby')}</code>`;
-  function markdown(text) { return marked.parse(String(text), {renderer, gfm:true, breaks:false}); }
+  function codeLanguage(lang, explicitCode) {
+    const language = ((lang || '').trim().split(/\s/)[0] || (explicitCode ? 'plaintext' : 'ruby')).toLowerCase();
+    return explicitCode && !hljs.getLanguage(language) ? 'plaintext' : language;
+  }
+  function markdownRenderer(explicitCode) {
+    const renderer = new marked.Renderer();
+    renderer.code = ({text, lang}) => {
+      const language = codeLanguage(lang, explicitCode);
+      return `<div class="code-language">${escapeHTML(language)}</div><pre><code class="hljs language-${escapeHTML(language)}">${highlighted(text, language)}</code></pre>`;
+    };
+    renderer.codespan = ({text}) => `<code class="hljs inline-code">${highlighted(text, explicitCode ? 'plaintext' : 'ruby')}</code>`;
+    return renderer;
+  }
+  const renderer = markdownRenderer(false);
+  const explicitRenderer = markdownRenderer(true);
+  function markdown(text, explicitCode = false) {
+    return marked.parse(String(text), {renderer: explicitCode ? explicitRenderer : renderer, gfm:true, breaks:false});
+  }
   function sanitize(html) {
     const fragment = DOMPurify.sanitize(html, {
       RETURN_DOM_FRAGMENT:true,
@@ -31,13 +42,13 @@
     });
     return fragment;
   }
-  function renderText(text, format) {
-    const fragment = sanitize(format === 'html' ? String(text) : markdown(text));
+  function renderText(text, format, {explicitCode = false} = {}) {
+    const fragment = sanitize(format === 'html' ? String(text) : markdown(text, explicitCode));
     if (format === 'html') {
       fragment.querySelectorAll('pre').forEach(pre => {
         let code = pre.querySelector('code');
         if (!code) { code = document.createElement('code'); code.textContent = pre.textContent; pre.replaceChildren(code); }
-        const language = [...code.classList].find(c => c.startsWith('language-'))?.slice(9) || 'ruby';
+        const language = codeLanguage([...code.classList].find(c => c.startsWith('language-'))?.slice(9), explicitCode);
         code.innerHTML = highlighted(code.textContent, language); code.classList.add('hljs');
       });
     }

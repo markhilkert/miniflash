@@ -1,5 +1,11 @@
+import { importStudyDeck, updateStudyDeckOption } from './study-deck.js';
+
 const element = name => document.getElementById('due-' + name);
 const deckPicker = element('deck');
+const importButton = element('import');
+const importFile = element('import-file');
+const importNotice = element('import-status');
+const gradeHelp = element('grade-help');
 const statusNotice = element('status');
 const card = element('card');
 const question = element('question');
@@ -35,7 +41,7 @@ function post({ path, body }) {
 }
 
 function updateControls() {
-  deckPicker.disabled = busy || loadingCatalog || paused || pendingReview !== null;
+  importButton.disabled = deckPicker.disabled = busy || loadingCatalog || paused || pendingReview !== null;
   for (const button of [reveal, start, retry, refresh, ...ratings]) button.disabled = busy;
   stop.disabled = busy || pendingReview !== null;
 }
@@ -57,8 +63,12 @@ async function runAction(action) {
 
 function clearCard() {
   snapshot = null;
-  for (const node of [card, answerPanel, reveal, start, retry, refresh, ...ratings]) node.hidden = true;
+  for (const node of [card, answerPanel, reveal, start, retry, refresh, gradeHelp, ...ratings]) node.hidden = true;
   question.textContent = answer.textContent = '';
+}
+
+function showCardSide(container, text, format) {
+  container.replaceChildren(CardRenderer.renderText(text, format, { explicitCode: true }));
 }
 
 function showSnapshot(next) {
@@ -72,7 +82,7 @@ function showSnapshot(next) {
     when = ' Next review: ' + localTime + ' (' + Intl.DateTimeFormat().resolvedOptions().timeZone + ').';
   }
   if (next.card) {
-    question.textContent = next.card.front;
+    showCardSide(question, next.card.front, next.card.content_format);
     card.hidden = reveal.hidden = false;
     statusNotice.textContent = counts + when;
     return reveal;
@@ -109,7 +119,7 @@ async function loadCatalog() {
     const response = await serverRequest('/api/srs/decks');
     if (!response.ok) throw new Error();
     const { decks } = await response.json();
-    for (const { deck_id, deck } of decks) deckPicker.add(new Option(deck, deck_id));
+    for (const deck of decks) updateStudyDeckOption(deckPicker, deck);
   } catch {
     element('catalog-status').textContent = 'Could not load imported decks. Reload this page to retry the deck list.';
   } finally {
@@ -133,7 +143,7 @@ async function startCard() {
 }
 
 async function submitReview() {
-  retry.hidden = true;
+  retry.hidden = gradeHelp.hidden = true;
   for (const button of ratings) button.hidden = true;
   statusNotice.textContent = 'Saving rating…';
   let response;
@@ -163,18 +173,29 @@ async function submitReview() {
 deckPicker.addEventListener('change', () => {
   if (!deckPicker.disabled) void runAction(() => loadSnapshot());
 });
-const lengths = [...document.querySelectorAll('[data-due-minutes]')];
-for (const choice of lengths) {
-  choice.addEventListener('click', () => {
-    for (const button of lengths) button.setAttribute('aria-pressed', String(button === choice));
-    element('goal').textContent = 'Aim for ' + choice.dataset.dueMinutes + ' minutes. You can stop anytime.';
+importButton.addEventListener('click', () => {
+  if (!importButton.disabled) importFile.click();
+});
+importFile.addEventListener('change', () => {
+  const file = importFile.files[0];
+  importFile.value = '';
+  if (!file || importButton.disabled) return;
+  void runAction(async () => {
+    importNotice.textContent = 'Importing server deck…';
+    const { deck, message } = await importStudyDeck(file, serverRequest);
+    importNotice.textContent = message;
+    if (!deck) return importButton;
+    updateStudyDeckOption(deckPicker, deck);
+    deckPicker.value = deck.deck_id;
+    return loadSnapshot();
   });
-}
+});
 reveal.addEventListener('click', () => {
   if (busy || reveal.hidden || !snapshot?.card) return;
-  answer.textContent = snapshot.card.back;
+  showCardSide(answer, snapshot.card.back, snapshot.card.content_format);
   answerPanel.hidden = false;
   reveal.hidden = true;
+  gradeHelp.hidden = false;
   for (const button of ratings) button.hidden = false;
   answer.focus();
 });

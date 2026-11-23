@@ -1,3 +1,5 @@
+import { importStudyDeck, updateStudyDeckOption } from './study-deck.js';
+
 const deckPicker = document.getElementById('study-deck');
 const importButton = document.getElementById('study-import');
 const importFile = document.getElementById('study-import-file');
@@ -41,17 +43,11 @@ async function runStudyAction(action) {
   }
 }
 
-function addDeckOption({ deck_id, deck }) {
-  const existing = Array.from(deckPicker.options).find(option => option.value === deck_id);
-  if (existing) existing.textContent = deck;
-  else deckPicker.add(new Option(deck, deck_id));
-}
-
 async function loadCatalog() {
   const response = await serverRequest('/api/srs/decks');
   if (!response.ok) throw new Error();
   const { decks } = await response.json();
-  for (const deck of decks) addDeckOption(deck);
+  for (const deck of decks) updateStudyDeckOption(deckPicker, deck);
 }
 
 function showRatings(visible) {
@@ -142,35 +138,17 @@ async function uploadDeck(file) {
   studyActions.inert = true;
   importNotice.textContent = 'Importing server deck…';
   try {
-    const response = await serverRequest('/api/srs/decks', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: file,
-    });
-    if (!response.ok) {
-      if (response.status === 409) {
-        importNotice.textContent = 'The server declined this update because it conflicts with the saved deck.';
-      } else if (response.status === 413) {
-        importNotice.textContent = 'This JSON file is too large for the server.';
-      } else if (response.status === 400 || response.status === 422) {
-        importNotice.textContent = 'Check that this is a valid deck JSON file with stable deck and card IDs.';
-      } else {
-        importNotice.textContent = 'Could not confirm the import. You can select the same JSON file to try again.';
-      }
-      return;
-    }
-    const imported = await response.json();
-    addDeckOption(imported);
+    const { deck: imported, message } = await importStudyDeck(file, serverRequest);
+    importNotice.textContent = message;
+    if (!imported) return;
+    updateStudyDeckOption(deckPicker, imported);
     deckPicker.value = imported.deck_id;
-    importNotice.textContent = imported.changed ? 'Server deck saved.' : 'Server deck already up to date.';
     await Promise.all([
       loadCard(),
       loadCatalog().catch(() => {
         importNotice.textContent += ' Could not refresh the full deck list. Reload the page to try again.';
       }),
     ]);
-  } catch {
-    importNotice.textContent = 'Could not confirm the import. You can select the same JSON file to try again.';
   } finally {
     studyActions.inert = false;
   }

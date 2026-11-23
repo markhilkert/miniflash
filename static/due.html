@@ -5,26 +5,22 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Due Today · Flash Me</title>
   <link rel="stylesheet" href="/style.css">
-  <script src="/due.js" defer></script>
 </head>
 <body>
   <div class="shell">
     <header><a class="brand" href="/">✳ <span>flash me</span></a><a href="/study">Server study</a><a href="/">Back to Cram</a></header>
-    <main class="server-study">
+    <main class="server-study due-study">
+      <div class="eyebrow">SPACED REPETITION</div>
       <h1>Due Today</h1>
-      <p>Review cards when they are due, or start one new card when no reviews are ready. This schedule is separate from Server study and Cram.</p>
+      <p class="due-intro">Review what’s ready, or start one new card. Cram is separate and doesn’t change this schedule.</p>
       <div class="server-study-decks">
         <label for="due-deck">Study deck</label>
         <select id="due-deck" disabled><option value="">Bundled Ruby sample</option></select>
+        <button type="button" id="due-import" class="small" disabled>Import deck</button>
+        <input type="file" id="due-import-file" accept=".json,application/json" hidden>
       </div>
+      <p id="due-import-status" role="status"></p>
       <p id="due-catalog-status" role="status"></p>
-      <fieldset class="due-session">
-        <legend>Session length</legend>
-        <button type="button" data-due-minutes="2" aria-pressed="true">Quick (2 min)</button>
-        <button type="button" data-due-minutes="30" aria-pressed="false">Longer (30 min)</button>
-        <span id="due-goal">Aim for 2 minutes. You can stop anytime.</span>
-      </fieldset>
-      <p id="due-grade-guide"><strong>Wrong:</strong> you missed it, or recognized it only after seeing the answer. <strong>Hard:</strong> you recalled it correctly, with effort. <strong>Medium:</strong> ordinary recall. <strong>Easy:</strong> immediate recall.</p>
       <p id="due-status" role="status" tabindex="-1">Loading due cards…</p>
       <section class="card" id="due-card" aria-label="Study card" hidden>
         <div class="eyebrow">QUESTION</div>
@@ -43,11 +39,22 @@
         <button type="button" class="rating" data-due-rating="easy" hidden>Easy</button>
         <button type="button" id="due-start" class="primary" hidden>Start one new card</button>
         <button type="button" id="due-retry" class="primary" hidden>Retry rating</button>
-        <button type="button" id="due-refresh" class="primary" hidden>Refresh due cards</button>
-        <button type="button" id="due-stop">Stop session</button>
+        <button type="button" id="due-refresh" class="small" hidden>Refresh due cards</button>
+      </div>
+      <details id="due-grade-help" hidden>
+        <summary>How to rate</summary>
+        <p id="due-grade-guide"><strong>Wrong:</strong> you missed it, or recognized it only after seeing the answer. <strong>Hard:</strong> you recalled it correctly, with effort. <strong>Medium:</strong> ordinary recall. <strong>Easy:</strong> immediate recall.</p>
+      </details>
+      <div class="due-session-controls">
+        <button type="button" id="due-stop" class="quiet">Stop session</button>
         <button type="button" id="due-resume" class="primary" hidden>Resume session</button>
       </div>
     </main>
   </div>
+  <script src="/vendor/marked.js"></script>
+  <script src="/vendor/highlight.js"></script>
+  <script src="/vendor/purify.js"></script>
+  <script src="/renderer.js"></script>
+  <script src="/due.js" type="module"></script>
 </body>
 </html>
