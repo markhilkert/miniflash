@@ -11,9 +11,10 @@ import { test } from 'node:test';
 
 const root = new URL('../', import.meta.url);
 
-async function start(data, port = 0) {
+async function start(data, port = 0, preview) {
   const server = spawn(process.execPath, ['server-node/main.ts', '--port', String(port),
-    ...(data ? ['--study-data-dir', data] : [])], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] });
+    ...(data ? ['--study-data-dir', data] : [])], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'],
+    env: preview ? { ...process.env, FLASH_ME_SERVE_ORIGIN: preview.origin, FLASH_ME_SERVE_LOGIN: preview.login } : process.env });
   const ended = once(server, 'close').catch(() => []);
   async function stop() {
     if (server.exitCode === null && server.signalCode === null) server.kill();
@@ -689,6 +690,77 @@ test('Due Today does not lose a native file selection when the tab returns', { t
     try { await browser?.close(); }
     finally {
       await app?.stop();
+      await rm(scratch, { recursive: true, force: true });
+    }
+  }
+});
+
+test('private preview lands on Due Today and keeps Cram a separate path', { timeout: 35000 }, async () => {
+  const module = process.env.FLASH_ME_PLAYWRIGHT_MODULE;
+  const executable = process.env.FLASH_ME_CHROME;
+  assert.ok(module && executable, 'Provide Playwright-core and Chrome as described in README.');
+  const { chromium } = await import(pathToFileURL(module).href);
+  const scratch = await mkdtemp(join(tmpdir(), 'flash-me-front-door-browser-'));
+  let preview;
+  let local;
+  let browser;
+  try {
+    const host = 'pilot.example.ts.net:10000';
+    const login = 'synthetic-owner@example.test';
+    preview = await start(join(scratch, 'private-study'), 0, { origin: 'https://' + host, login });
+    local = await start();
+    const previewUrl = 'http://127.0.0.1:' + preview.port;
+    const localUrl = 'http://127.0.0.1:' + local.port;
+    browser = await chromium.launch({ executablePath: executable, headless: true,
+      chromiumSandbox: true, timeout: 10000, args: ['--disable-background-networking'] });
+    const context = await browser.newContext({ serviceWorkers: 'block', viewport: { width: 390, height: 844 } });
+    const page = await context.newPage();
+    page.setDefaultTimeout(3500);
+    // Browser navigation enters through the real app/gate. Inject only the test
+    // proxy's synthetic HTTPS/identity envelope on this exact loopback origin.
+    await context.route('**/*', async route => {
+      const request = route.request();
+      if (new URL(request.url()).origin !== previewUrl) return route.abort();
+      const headers = { ...request.headers(), host, 'x-forwarded-host': host,
+        'x-forwarded-proto': 'https', 'tailscale-user-login': login };
+      if (headers.origin || request.method() === 'POST') headers.origin = 'https://' + host;
+      const upstream = await route.fetch({ headers, maxRedirects: 0 });
+      await route.fulfill({ response: upstream });
+    });
+    assert.equal((await context.request.get(previewUrl + '/', { maxRedirects: 0 })).status(), 403);
+    assert.equal((await page.goto(previewUrl + '/')).status(), 200);
+    await page.waitForURL(previewUrl + '/due');
+    await page.getByRole('heading', { name: 'Due Today', exact: true }).waitFor();
+    const newCard = page.getByRole('button', { name: 'Start one new card', exact: true });
+    await newCard.waitFor();
+    const choose = page.waitForEvent('filechooser');
+    await page.getByRole('button', { name: 'Import deck', exact: true }).click();
+    const fixture = { deck: 'Synthetic front door', deck_id: 'qa-front-door',
+      cards: [{ id: 'one', front: 'Synthetic question', back: 'Synthetic answer' }] };
+    await (await choose).setFiles({ name: 'synthetic.json', mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify(fixture)) });
+    await visible(page, '#due-import-status', 'Server deck saved.');
+    assert.equal(await page.getByLabel('Study deck').inputValue(), fixture.deck_id);
+
+    await page.getByRole('link', { name: 'Back to Cram', exact: true }).click();
+    await page.waitForURL(previewUrl + '/cram');
+    await page.getByRole('button', { name: '+ Import', exact: true }).waitFor();
+    await page.getByRole('link', { name: /flash me/i }).click();
+    await page.waitForURL(previewUrl + '/due');
+    await page.goto(previewUrl + '/due');
+    await page.getByRole('heading', { name: 'Due Today', exact: true }).waitFor();
+
+    const ungated = await browser.newContext({ serviceWorkers: 'block' });
+    await ungated.route('**/*', route => new URL(route.request().url()).origin === localUrl ? route.continue() : route.abort());
+    const localPage = await ungated.newPage();
+    localPage.setDefaultTimeout(3500);
+    assert.equal((await localPage.goto(localUrl + '/')).status(), 200);
+    assert.equal(localPage.url(), localUrl + '/');
+    await localPage.getByRole('button', { name: '+ Import', exact: true }).waitFor();
+  } finally {
+    try { await browser?.close(); }
+    finally {
+      await Promise.all([preview?.stop(), local?.stop()]);
       await rm(scratch, { recursive: true, force: true });
     }
   }
