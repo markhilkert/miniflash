@@ -23,7 +23,7 @@ if (preview) {
   if (!studyDirectory) throw new Error('Serve preview requires a separate study data directory.');
   installServePreview(app, preview);
 }
-registerWebRoutes(app, { studyEnabled: studyDirectory !== undefined });
+registerWebRoutes(app, { studyEnabled: studyDirectory !== undefined, privatePreview: preview !== undefined });
 if (studyDirectory !== undefined) {
   registerStudyRoutes(app, studyDirectory);
   registerCustomStudyRoutes(app, studyDirectory);

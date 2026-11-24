@@ -41,7 +41,10 @@ async function readProjectFile(relative: string) {
   }
 }
 
-export function registerWebRoutes(app: FastifyInstance, { studyEnabled }: { studyEnabled: boolean }) {
+export function registerWebRoutes(app: FastifyInstance, { studyEnabled, privatePreview }: {
+  studyEnabled: boolean;
+  privatePreview: boolean;
+}) {
   app.register(async scope => {
     scope.addHook('onRequest', async (request, reply) => {
       reply.header('Cache-Control', 'no-store').header('X-Content-Type-Options', 'nosniff');
@@ -82,9 +85,14 @@ export function registerWebRoutes(app: FastifyInstance, { studyEnabled }: { stud
     });
 
     const routes = assets.map(([asset, type]) => ({ path: '/' + asset, asset, type }));
-    routes.push({ path: '/', asset: 'index.html', type: html });
+    if (privatePreview) {
+      scope.get('/', { exposeHeadRoute: true }, async (_request, reply) => reply.redirect('/due'));
+    } else {
+      routes.push({ path: '/', asset: 'index.html', type: html });
+    }
     if (studyEnabled) {
-      routes.push({ path: '/study', asset: 'study.html', type: html },
+      routes.push({ path: '/cram', asset: 'index.html', type: html },
+        { path: '/study', asset: 'study.html', type: html },
         { path: '/study.js', asset: 'study.js', type: js },
         { path: '/study-deck.js', asset: 'study-deck.js', type: js },
         { path: '/due', asset: 'due.html', type: html },
