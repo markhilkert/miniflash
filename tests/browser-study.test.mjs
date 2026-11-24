@@ -756,7 +756,7 @@ test('private preview lands on Due Today and keeps Cram a separate path', { time
     assert.equal(await page.getByLabel('Study deck').inputValue(), fixture.deck_id);
 
     await page.getByRole('link', { name: 'Back to Cram', exact: true }).click();
-    await page.waitForURL(previewUrl + '/cram');
+    await page.waitForURL(previewUrl + '/index.html');
     await page.getByRole('button', { name: '+ Import', exact: true }).waitFor();
     await page.getByRole('link', { name: /flash me/i }).click();
     await page.waitForURL(previewUrl + '/due');

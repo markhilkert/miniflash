@@ -425,3 +425,35 @@ test('private Serve preview admits only the configured TLS and owner identity en
     await rm(scratch, { recursive: true, force: true });
   }
 });
+
+test('shared pages have a portable Cram link without weakening private admission', async () => {
+  const scratch = await mkdtemp(join(tmpdir(), 'flash-me-portable-cram-'));
+  const host = 'pilot.example.ts.net:10000';
+  const origin = 'https://' + host;
+  const login = 'synthetic-owner@example.test';
+  const matching = { host, 'x-forwarded-host': host, 'x-forwarded-proto': 'https', 'tailscale-user-login': login };
+  let python: Awaited<ReturnType<typeof start>> | undefined;
+  let preview: Awaited<ReturnType<typeof start>> | undefined;
+  try {
+    python = await start(backends.Python);
+    preview = await start(backends.Node, join(scratch, 'study'), undefined, { origin, login });
+    for (const path of ['/index.html', '/cram']) {
+      assert.equal((await send(preview.port, path)).code, 403);
+      const allowed = await send(preview.port, path, { headers: matching });
+      assert.equal(allowed.code, 200);
+      assert.match(String(allowed.body), /id="import"/);
+    }
+    for (const path of ['/due.html', '/study.html']) {
+      const shared = await send(python.port, path);
+      assert.equal(shared.code, 200);
+      const link = /href="([^"]+)">Back to Cram/.exec(String(shared.body))?.[1];
+      assert.ok(link, 'Expected one navigable Back to Cram link');
+      const target = await send(python.port, link);
+      assert.equal(target.code, 200, 'Python shared page should link to its own Cram');
+      assert.match(String(target.body), /id="import"/);
+    }
+  } finally {
+    await Promise.all([python?.stop(), preview?.stop()]);
+    await rm(scratch, { recursive: true, force: true });
+  }
+});
