@@ -507,3 +507,118 @@ test('Due Today renders fenced code with explicit language only and confines lon
     }
   }
 });
+
+test('Due Today reconciles a returning tab without discarding an unconfirmed rating', { timeout: 45000 }, async () => {
+  const module = process.env.FLASH_ME_PLAYWRIGHT_MODULE;
+  const executable = process.env.FLASH_ME_CHROME;
+  assert.ok(module && executable, 'Provide Playwright-core and Chrome as described in README.');
+  const { chromium } = await import(pathToFileURL(module).href);
+  const scratch = await mkdtemp(join(tmpdir(), 'flash-me-foreground-browser-'));
+  let app;
+  let browser;
+  let release;
+  try {
+    const data = join(scratch, 'study');
+    app = await start(data);
+    const origin = 'http://127.0.0.1:' + app.port;
+    browser = await chromium.launch({ executablePath: executable, headless: true,
+      chromiumSandbox: true, timeout: 10000, args: ['--disable-background-networking'] });
+    const keys = query => new URL(query).pathname;
+    async function profile(viewport) {
+      const context = await browser.newContext({ serviceWorkers: 'block', viewport });
+      await context.route('**/*', route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
+      const page = await context.newPage();
+      page.setDefaultTimeout(3500);
+      const loaded = page.waitForResponse(response => keys(response.url()) === '/api/srs/due');
+      await page.goto(origin + '/due');
+      assert.equal((await loaded).status(), 200);
+      return page;
+    }
+    async function visibility(page, value) {
+      await page.evaluate(state => {
+        Object.defineProperty(document, 'visibilityState', { value: state, configurable: true });
+        document.dispatchEvent(new Event('visibilitychange'));
+      }, value);
+    }
+    const a = await profile({ width: 390, height: 844 });
+    const b = await profile({ width: 1280, height: 900 });
+    const reveal = page => page.getByRole('button', { name: 'Show answer', exact: true });
+    const startOne = page => page.getByRole('button', { name: 'Start one new card', exact: true });
+    const grade = page => page.getByRole('button', { name: 'Easy', exact: true });
+    await startOne(b).click();
+    await reveal(b).waitFor();
+    const first = await b.locator('#due-question').innerText();
+    await a.reload(); // Initial synchronization only; returns below cannot reload.
+    await reveal(a).click();
+    assert.equal(await a.locator('#due-question').innerText(), first);
+    await visibility(a, 'hidden');
+    await reveal(b).click();
+    await grade(b).click();
+    await startOne(b).click();
+    await reveal(b).waitFor();
+    const next = await b.locator('#due-question').innerText();
+    assert.notEqual(first, next);
+
+    await visibility(a, 'visible');
+    await visible(a, '#due-question', next);
+    assert.equal(await a.locator('#due-answer').isVisible(), false);
+    await reveal(a).click();
+    const confirmedReads = [];
+    a.on('request', request => {
+      if (request.method() === 'GET' && keys(request.url()) === '/api/srs/due') confirmedReads.push(request.url());
+    });
+    // An unchanged history restore must not unreveal the answer.
+    const restored = a.waitForResponse(response => keys(response.url()) === '/api/srs/due');
+    await a.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
+    assert.equal((await restored).status(), 200);
+    await a.waitForFunction(() => !document.getElementById('due-stop').disabled);
+    assert.equal(await a.locator('#due-answer').isVisible(), true);
+
+    const posts = [];
+    let acknowledgeCommit;
+    const committed = new Promise(resolve => { acknowledgeCommit = resolve; });
+    const lost = new Promise(resolve => { release = resolve; });
+    await a.route('**/api/srs/due/reviews**', async route => {
+      posts.push(route.request().postData());
+      const real = await route.fetch();
+      if (posts.length === 1) {
+        acknowledgeCommit(real.status());
+        await lost;
+        return route.abort('failed');
+      }
+      return route.fulfill({ response: real });
+    });
+    const readsBefore = confirmedReads.length;
+    await grade(a).click();
+    assert.equal(await committed, 200); // Server persisted it but the page has no receipt.
+    await visibility(a, 'hidden');
+    await visibility(a, 'visible');
+    assert.equal(confirmedReads.length, readsBefore);
+    release();
+    const retry = a.getByRole('button', { name: 'Retry rating', exact: true });
+    await retry.waitFor();
+    await visibility(a, 'hidden');
+    await visibility(a, 'visible');
+    assert.equal(await retry.isVisible(), true);
+    assert.equal(confirmedReads.length, readsBefore);
+    const response = a.waitForResponse(result => keys(result.url()) === '/api/srs/due/reviews' && result.ok());
+    await retry.click();
+    assert.equal((await response).status(), 200);
+    await startOne(a).waitFor();
+    assert.equal(posts.length, 2);
+    assert.equal(posts[0], posts[1]);
+    const db = new DatabaseSync(join(data, 'custom-study.sqlite3'), { readOnly: true });
+    try {
+      const { count } = db.prepare('SELECT count(*) AS count FROM fsrs_reviews').get();
+      assert.equal(count, 2);
+    } finally { db.close(); }
+    console.log('Chrome ' + browser.version() + ': two profiles, injected foreground events, genuine persisted lost receipt and identical retry.');
+  } finally {
+    release?.();
+    try { await browser?.close(); }
+    finally {
+      await app?.stop();
+      await rm(scratch, { recursive: true, force: true });
+    }
+  }
+});
