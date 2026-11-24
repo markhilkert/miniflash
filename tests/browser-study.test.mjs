@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync } from 'node:fs';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { createServer, request as httpRequest } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -704,30 +705,42 @@ test('private preview lands on Due Today and keeps Cram a separate path', { time
   let preview;
   let local;
   let browser;
+  let proxy;
   try {
     const host = 'pilot.example.ts.net:10000';
     const login = 'synthetic-owner@example.test';
     preview = await start(join(scratch, 'private-study'), 0, { origin: 'https://' + host, login });
     local = await start();
-    const previewUrl = 'http://127.0.0.1:' + preview.port;
+    // A real loopback adapter preserves the synthetic HTTPS/identity envelope
+    // on every hop, including Chromium's redirect, with no Tailscale changes.
+    proxy = createServer((incoming, response) => {
+      const headers = { ...incoming.headers, host, 'x-forwarded-host': host,
+        'x-forwarded-proto': 'https', 'tailscale-user-login': login, connection: 'close' };
+      if (headers.origin !== undefined || incoming.method === 'POST') headers.origin = 'https://' + host;
+      const upstream = httpRequest({ hostname: '127.0.0.1', port: preview.port, path: incoming.url,
+        method: incoming.method, headers, timeout: 5000 }, result => {
+        response.writeHead(result.statusCode, result.headers);
+        result.pipe(response);
+      });
+      upstream.on('timeout', () => upstream.destroy(new Error('Synthetic proxy timed out')));
+      upstream.on('error', () => {
+        if (!response.headersSent) response.writeHead(502);
+        response.end();
+      });
+      incoming.pipe(upstream);
+    });
+    proxy.listen(0, '127.0.0.1');
+    await once(proxy, 'listening');
+    const previewUrl = 'http://127.0.0.1:' + proxy.address().port;
     const localUrl = 'http://127.0.0.1:' + local.port;
     browser = await chromium.launch({ executablePath: executable, headless: true,
       chromiumSandbox: true, timeout: 10000, args: ['--disable-background-networking'] });
     const context = await browser.newContext({ serviceWorkers: 'block', viewport: { width: 390, height: 844 } });
+    await context.route('**/*', route => new URL(route.request().url()).origin === previewUrl ? route.continue() : route.abort());
     const page = await context.newPage();
     page.setDefaultTimeout(3500);
-    // Browser navigation enters through the real app/gate. Inject only the test
-    // proxy's synthetic HTTPS/identity envelope on this exact loopback origin.
-    await context.route('**/*', async route => {
-      const request = route.request();
-      if (new URL(request.url()).origin !== previewUrl) return route.abort();
-      const headers = { ...request.headers(), host, 'x-forwarded-host': host,
-        'x-forwarded-proto': 'https', 'tailscale-user-login': login };
-      if (headers.origin || request.method() === 'POST') headers.origin = 'https://' + host;
-      const upstream = await route.fetch({ headers, maxRedirects: 0 });
-      await route.fulfill({ response: upstream });
-    });
-    assert.equal((await context.request.get(previewUrl + '/', { maxRedirects: 0 })).status(), 403);
+    const untrusted = await context.request.get('http://127.0.0.1:' + preview.port + '/', { maxRedirects: 0 });
+    assert.equal(untrusted.status(), 403);
     assert.equal((await page.goto(previewUrl + '/')).status(), 200);
     await page.waitForURL(previewUrl + '/due');
     await page.getByRole('heading', { name: 'Due Today', exact: true }).waitFor();
@@ -760,6 +773,12 @@ test('private preview lands on Due Today and keeps Cram a separate path', { time
   } finally {
     try { await browser?.close(); }
     finally {
+      if (proxy) {
+        const closed = once(proxy, 'close');
+        proxy.close();
+        proxy.closeAllConnections();
+        await closed;
+      }
       await Promise.all([preview?.stop(), local?.stop()]);
       await rm(scratch, { recursive: true, force: true });
     }
