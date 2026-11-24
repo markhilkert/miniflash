@@ -71,9 +71,7 @@ function showCardSide(container, text, format) {
   container.replaceChildren(CardRenderer.renderText(text, format, { explicitCode: true }));
 }
 
-function showSnapshot(next) {
-  clearCard();
-  snapshot = next;
+function showQueueStatus(next) {
   const counts = next.due_now + ' ready now. ' + next.new_remaining + ' new available.';
   const date = next.next_due_at ? new Date(next.next_due_at) : null;
   let when = '';
@@ -81,15 +79,20 @@ function showSnapshot(next) {
     const localTime = date.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
     when = ' Next review: ' + localTime + ' (' + Intl.DateTimeFormat().resolvedOptions().timeZone + ').';
   }
+  statusNotice.textContent = (next.card ? '' : 'No reviews are ready. ') + counts + when;
+}
+
+function showSnapshot(next) {
+  clearCard();
+  snapshot = next;
+  showQueueStatus(next);
   if (next.card) {
     showCardSide(question, next.card.front, next.card.content_format);
     card.hidden = reveal.hidden = false;
-    statusNotice.textContent = counts + when;
     return reveal;
   }
   start.hidden = next.new_remaining === 0;
   refresh.hidden = false;
-  statusNotice.textContent = 'No reviews are ready. ' + counts + when;
   return start.hidden ? statusNotice : start;
 }
 
@@ -100,18 +103,52 @@ function offerRefresh(message) {
   return refresh;
 }
 
+async function readSnapshot() {
+  const response = await serverRequest(duePath());
+  if (!response.ok) throw new Error();
+  return response.json();
+}
+
 async function loadSnapshot(focus = true) {
   clearCard();
   statusNotice.textContent = 'Loading due cards…';
   let nextFocus;
   try {
-    const response = await serverRequest(duePath());
-    if (!response.ok) throw new Error();
-    nextFocus = showSnapshot(await response.json());
+    nextFocus = showSnapshot(await readSnapshot());
   } catch {
     nextFocus = offerRefresh('Could not load due cards. Try refreshing.');
   }
   return focus ? nextFocus : null;
+}
+
+function refreshOnReturn() {
+  if (document.visibilityState !== 'visible' || busy || paused || pendingReview !== null) return;
+  const active = document.activeElement;
+  void runAction(async () => {
+    let replacement;
+    try {
+      const next = await readSnapshot();
+      if (snapshot && snapshot.deck_id === next.deck_id && snapshot.revision === next.revision &&
+          snapshot.card?.id === next.card?.id) {
+        // Server time can change the due counts without changing the revision.
+        const statusChanged = snapshot.due_now !== next.due_now ||
+          snapshot.new_remaining !== next.new_remaining || snapshot.next_due_at !== next.next_due_at;
+        snapshot = next;
+        if (statusChanged || !refresh.hidden) showQueueStatus(next);
+        refresh.hidden = next.card !== null;
+      } else {
+        replacement = showSnapshot(next);
+      }
+    } catch {
+      // A transient read failure is not a reason to discard the opened card.
+      statusNotice.textContent = 'Could not update due cards. Try refreshing.';
+      refresh.hidden = false;
+    }
+    // Disabling controls can blur them. Don't steal focus if the reader moved it.
+    if (active !== document.body && (document.activeElement === active || document.activeElement === document.body)) {
+      return active.getClientRects().length ? active : replacement;
+    }
+  });
 }
 
 async function loadCatalog() {
@@ -237,6 +274,11 @@ resume.addEventListener('click', () => {
   stop.hidden = false;
   resume.hidden = true;
   void runAction(() => loadSnapshot());
+});
+
+document.addEventListener('visibilitychange', refreshOnReturn);
+window.addEventListener('pageshow', event => {
+  if (event.persisted) refreshOnReturn();
 });
 
 void loadCatalog();
