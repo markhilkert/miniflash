@@ -23,6 +23,7 @@ let snapshot = null;
 let loadingCatalog = true;
 let busy = false;
 let paused = false;
+let choosingDeck = false;
 // Keep an unconfirmed rating only in this tab, with its original URL and body.
 let pendingReview = null;
 
@@ -122,7 +123,8 @@ async function loadSnapshot(focus = true) {
 }
 
 function refreshOnReturn() {
-  if (document.visibilityState !== 'visible' || busy || paused || pendingReview !== null) return;
+  // A native file chooser can send the page to the background and back before delivering the file.
+  if (document.visibilityState !== 'visible' || busy || paused || choosingDeck || pendingReview !== null) return;
   const active = document.activeElement;
   void runAction(async () => {
     let replacement;
@@ -211,9 +213,13 @@ deckPicker.addEventListener('change', () => {
   if (!deckPicker.disabled) void runAction(() => loadSnapshot());
 });
 importButton.addEventListener('click', () => {
-  if (!importButton.disabled) importFile.click();
+  if (importButton.disabled || choosingDeck) return;
+  choosingDeck = true;
+  importFile.click();
 });
+importFile.addEventListener('cancel', () => { choosingDeck = false; });
 importFile.addEventListener('change', () => {
+  choosingDeck = false;
   const file = importFile.files[0];
   importFile.value = '';
   if (!file || importButton.disabled) return;
