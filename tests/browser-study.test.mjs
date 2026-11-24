@@ -622,3 +622,74 @@ test('Due Today reconciles a returning tab without discarding an unconfirmed rat
     }
   }
 });
+
+test('Due Today does not lose a native file selection when the tab returns', { timeout: 35000 }, async () => {
+  const module = process.env.FLASH_ME_PLAYWRIGHT_MODULE;
+  const executable = process.env.FLASH_ME_CHROME;
+  assert.ok(module && executable, 'Provide Playwright-core and Chrome as described in README.');
+  const { chromium } = await import(pathToFileURL(module).href);
+  const scratch = await mkdtemp(join(tmpdir(), 'flash-me-chooser-browser-'));
+  let app;
+  let browser;
+  try {
+    app = await start(join(scratch, 'study'));
+    const origin = 'http://127.0.0.1:' + app.port;
+    browser = await chromium.launch({ executablePath: executable, headless: true,
+      chromiumSandbox: true, timeout: 10000, args: ['--disable-background-networking'] });
+    const context = await browser.newContext({ serviceWorkers: 'block', viewport: { width: 390, height: 844 } });
+    await context.route('**/*', route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
+    const page = await context.newPage();
+    page.setDefaultTimeout(3500);
+    await page.goto(origin + '/due');
+    await page.evaluate(() => {
+      const fetchNetwork = window.fetch.bind(window);
+      window.foregroundFixture = { hold: true, reads: 0 };
+      window.fetch = (path, options) => {
+        if (String(path).startsWith('/api/srs/due?') && !options.method) {
+          window.foregroundFixture.reads++;
+          if (window.foregroundFixture.hold) return new Promise(resolve => {
+            window.foregroundFixture.release = () => resolve(fetchNetwork(path, options));
+          });
+        }
+        return fetchNetwork(path, options);
+      };
+      Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+    });
+    const upload = page.getByRole('button', { name: 'Import deck', exact: true });
+    const choose = page.waitForEvent('filechooser');
+    await upload.click();
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    const deck = { deck: 'Synthetic chooser fixture', deck_id: 'qa-chooser-foreground',
+      cards: [{ id: 'one', front: 'Synthetic question', back: 'Synthetic answer' }] };
+    await (await choose).setFiles({ name: 'synthetic.json', mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify(deck)) });
+    await visible(page, '#due-import-status', 'Server deck saved.');
+    assert.equal(await page.getByLabel('Study deck').inputValue(), deck.deck_id);
+    // Only the fetch owned by the successful import ran, not a competing return refresh.
+    assert.equal(await page.evaluate(() => window.foregroundFixture.reads), 1);
+    await page.evaluate(() => {
+      window.foregroundFixture.hold = false;
+      window.foregroundFixture.release?.();
+    });
+    await upload.waitFor();
+    const cancelling = page.waitForEvent('filechooser');
+    await upload.click();
+    await cancelling;
+    await page.evaluate(() => {
+      document.dispatchEvent(new Event('visibilitychange'));
+      document.getElementById('due-import-file').dispatchEvent(new Event('cancel', { bubbles: true }));
+    });
+    assert.equal(await page.evaluate(() => window.foregroundFixture.reads), 1);
+    const refreshed = page.waitForResponse(response => new URL(response.url()).pathname === '/api/srs/due');
+    await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
+    assert.equal((await refreshed).status(), 200);
+    assert.equal(await page.evaluate(() => window.foregroundFixture.reads), 2);
+    assert.equal(await page.getByLabel('Study deck').inputValue(), deck.deck_id);
+  } finally {
+    try { await browser?.close(); }
+    finally {
+      await app?.stop();
+      await rm(scratch, { recursive: true, force: true });
+    }
+  }
+});
