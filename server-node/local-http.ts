@@ -16,7 +16,10 @@ export function parseServePreview(origin: string | undefined, login: string | un
   return { origin: address.origin, authority: address.host, login };
 }
 
-export function installServePreview(app: FastifyInstance, preview: ServePreview) {
+export function installServePreview(app: FastifyInstance, preview: ServePreview, tutorial?: {
+  origin: string;
+  path: string;
+}) {
   app.addHook('onRequest', async (request, reply) => {
     const headers = request.raw.headersDistinct;
     const one = (name: string, value: string) =>
@@ -25,11 +28,13 @@ export function installServePreview(app: FastifyInstance, preview: ServePreview)
     // and supplies the login. This trust is restricted to the local proxy.
     // It is never an internet-facing or generic reverse-proxy admission mode.
     const origin = headers.origin;
+    const expectedOrigin = tutorial && request.raw.url === tutorial.path &&
+      (request.method === 'OPTIONS' || request.method === 'POST') ? tutorial.origin : preview.origin;
     if (request.raw.socket.remoteAddress !== '127.0.0.1' ||
         !one('host', preview.authority) || !one('x-forwarded-host', preview.authority) ||
         !one('x-forwarded-proto', 'https') || !one('tailscale-user-login', preview.login) ||
         headers['tailscale-funnel-request'] !== undefined ||
-        ((request.method === 'POST' || origin !== undefined) && !one('origin', preview.origin))) {
+        ((request.method === 'POST' || origin !== undefined) && !one('origin', expectedOrigin))) {
       return reply.code(403).header('Cache-Control', 'no-store').send({ error: 'Use the configured private Flash Me preview.' });
     }
     servedOrigins.set(request, preview.origin);

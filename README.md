@@ -95,3 +95,22 @@ node tests/session.test.js
 For manual rendering checks, open `/renderer-tests.html` while the local server is running. Browser layout, keyboard focus, and file-picker behavior need browser testing.
 
 The optional two-profile Chromium acceptance test uses a sandboxed installed Chrome and Playwright-core (verified with 1.65.1). Set `FLASH_ME_CHROME` to the Chrome executable and `FLASH_ME_PLAYWRIGHT_MODULE` to the absolute path to Playwright-core's `index.mjs` in a separate temporary install, then run `mise exec -- node --test tests/browser-study.test.mjs`. The test starts and stops its own loopback server and uses fresh browser contexts plus synthetic temporary data, not your Cram history.
+
+### Private tutorial companion pilot
+
+Flash Me will add the three **Pagecraft: row bytes** companion cards to the
+Due Today deck picker after the companion-enabled Tutorial Workbench completes
+its row codec Check. This integration is off by default. In the Flash Me process,
+set `FLASH_ME_TUTORIAL_ORIGIN` to the tutorial's exact web origin (scheme,
+host, and non-default port, without a slash). In a private Tailscale preview the
+tutorial origin must be a Tailscale HTTPS origin; for an isolated loopback demo,
+it must be an HTTP loopback origin. Use a separate study data directory for the
+pilot. See Tutorial Workbench's companion pilot instructions for the optional
+hosted reader build and runtime JSON. Never publish its runtime configuration.
+
+The only cross-origin request admitted is a tiny completion event for the
+supported tutorial exercise, and the private preview still requires the same
+pinned Tailscale account. The request sends two fixed identifiers, not answers,
+code, or lesson progress. Duplicate completion does not replace the deck or
+reset study history. This is a trusted personal tutorial integration, not a
+server-verifiable achievement system.

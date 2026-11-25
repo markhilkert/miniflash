@@ -101,8 +101,11 @@ test('tutorial bridge stays off by default and scope stays limited to one authen
   assert.equal((await disabled('POST', path, { origin: flashOrigin }, event)).status, 404);
 
   const send = await start(t);
-  for (const headers of [{ origin: 'https://other.example.ts.net' }, { origin: tutorialOrigin, 'tailscale-user-login': 'not-owner' },
-    { origin: tutorialOrigin, 'tailscale-funnel-request': 'true' }, { origin: flashOrigin }]) {
+  const rejectedHeaders: Record<string, string>[] = [
+    { origin: 'https://other.example.ts.net' }, { origin: tutorialOrigin, 'tailscale-user-login': 'not-owner' },
+    { origin: tutorialOrigin, 'tailscale-funnel-request': 'true' }, { origin: flashOrigin },
+  ];
+  for (const headers of rejectedHeaders) {
     assert.equal((await send('POST', path, headers, event)).status, 403);
   }
   assert.equal((await send('POST', '/api/srs/decks', { origin: tutorialOrigin }, event)).status, 403);
@@ -112,4 +115,14 @@ test('tutorial bridge stays off by default and scope stays limited to one authen
   assert.equal((await send('POST', path, { origin: tutorialOrigin }, { ...event, section_id: 'unknown' })).status, 400);
   assert.equal((await send('POST', path, { origin: tutorialOrigin }, { ...event, source: 'private lesson draft' })).status, 400);
   assert.deepEqual((await send('GET', '/api/srs/decks')).json, { decks: [] });
+});
+
+test('tutorial unlock does not overwrite a manually imported deck with the reserved ID', async (t) => {
+  const send = await start(t);
+  const deck = { deck_id: deckId, deck: 'My deck', cards: [{ id: 'manual', front: 'Q', back: 'A' }] };
+  assert.equal((await send('POST', '/api/srs/decks', { origin: flashOrigin }, deck)).status, 200);
+  assert.equal((await send('POST', path, { origin: tutorialOrigin }, event)).status, 409);
+  assert.deepEqual((await send('GET', '/api/srs/decks')).json, { decks: [{ deck_id: deckId, deck: 'My deck' }] });
+  const current = (await send('GET', '/api/srs/due?source=custom&deck_id=' + deckId)).json;
+  assert.equal(current.new_remaining, 1);
 });
