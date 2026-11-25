@@ -950,6 +950,12 @@ test('Due Today keeps optional typed answers local, visible on reveal and safe o
     assert.deepEqual(await (await context.request.get(path + query)).json(), beforeDecline, 'declined grade never changed the queue');
     assert.deepEqual({ revealSurvived, afterDecline: await page.locator('#due-draft').inputValue() },
       { revealSurvived: true, afterDecline: declinedDraft }, 'preserve the current attempt until a successful grade or explicit advance');
+    const gradeAfterDecline = page.getByRole('button', { name: 'Easy', exact: true });
+    assert.equal(await gradeAfterDecline.isEnabled(), false);
+    await page.getByRole('button', { name: 'Refresh due cards', exact: true }).click();
+    await page.waitForFunction(() => !document.getElementById('due-stop').disabled);
+    assert.equal(await draft.inputValue(), declinedDraft);
+    assert.equal(await gradeAfterDecline.isEnabled(), true, 'a successful refresh can resume the same attempt');
   } finally {
     try { await browser?.close(); }
     finally {

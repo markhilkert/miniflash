@@ -220,10 +220,10 @@ function updateOpenCard(next) {
   refresh.hidden = next.card !== null;
 }
 
-function retainStaleDraft() {
+function retainStaleDraft(reason = 'This card or queue changed.') {
   staleDraft = true;
   feedback.clear();
-  statusNotice.textContent = 'This card or queue changed. Your answer is still here. Choose Refresh due cards to continue.';
+  statusNotice.textContent = reason + ' Your answer is still here. Choose Refresh due cards to continue.';
   refresh.hidden = false;
   return refresh;
 }
@@ -231,7 +231,7 @@ function retainStaleDraft() {
 async function refreshQueue({ holdDirty = false } = {}) {
   try {
     const next = await readSnapshot();
-    if (snapshot?.card && draft.value !== '' && sameAttempt(snapshot, next)) {
+    if (snapshot?.card && sameAttempt(snapshot, next)) {
       updateOpenCard(next);
       return;
     }
@@ -324,6 +324,14 @@ async function startCard({ automatic = false } = {}) {
   return offerRefresh('Could not confirm the new card. Refresh to check the current queue.');
 }
 
+function declineReview(reason) {
+  pendingReview = null;
+  if (draft.value === '') return offerRefresh(reason + ' Refresh to check the current queue.');
+  gradeHelp.hidden = false;
+  for (const button of ratings) button.hidden = false;
+  return retainStaleDraft(reason);
+}
+
 async function submitReview() {
   feedback.clear();
   retry.hidden = gradeHelp.hidden = true;
@@ -342,17 +350,10 @@ async function submitReview() {
     return loadSnapshot();
   }
   if (response?.status === 409) {
-    pendingReview = null;
-    if (draft.value !== '') {
-      gradeHelp.hidden = false;
-      for (const button of ratings) button.hidden = false;
-      return retainStaleDraft();
-    }
-    return offerRefresh('The card or queue changed, or the card is no longer due. Refresh to see what is ready.');
+    return declineReview('The card or queue changed, or the card is no longer due.');
   }
   if (response?.status >= 400 && response.status < 500 && ![408, 425, 429].includes(response.status)) {
-    pendingReview = null;
-    return offerRefresh('The server declined this rating. Refresh to check the current queue.');
+    return declineReview('The server declined this rating.');
   }
   statusNotice.textContent = 'Could not confirm the rating. Retry to send exactly the same rating.';
   retry.hidden = false;
