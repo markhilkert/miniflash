@@ -25,6 +25,11 @@
       <section class="card" id="due-card" aria-label="Study card" hidden>
         <div class="eyebrow">QUESTION</div>
         <div class="content" id="due-question"></div>
+        <div class="due-draft">
+          <label for="due-draft">Your answer</label>
+          <span id="due-draft-hint">Optional. Stays in this tab.</span>
+          <textarea id="due-draft" rows="4" aria-describedby="due-draft-hint" autocomplete="off" spellcheck="false"></textarea>
+        </div>
         <div id="due-answer-panel" hidden>
           <div class="answer-rule"></div>
           <div class="eyebrow">ANSWER</div>

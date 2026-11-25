@@ -69,6 +69,11 @@
 .server-study #due-question,.server-study #due-answer{min-width:0;margin:14px 0 24px}
 .due-study .content pre,.due-study .content pre code{white-space:pre;overflow-wrap:normal}
 .due-study .content pre{max-width:100%;overflow-x:auto}
+.due-study .due-draft{display:grid;gap:7px;margin:0 0 22px}
+.due-study .due-draft label{font-weight:600}
+.due-study #due-draft-hint{color:#637268;font-size:.9rem}
+.due-study #due-draft{width:100%;box-sizing:border-box;resize:vertical;padding:11px 12px;border:1px solid #c7d1bd;border-radius:7px;background:#fffef9;color:var(--ink);font:1rem/1.5 ui-monospace,monospace}
+.due-study #due-draft:focus-visible{outline:2px solid var(--green);outline-offset:2px}
 .due-study .due-intro{color:#637268;line-height:1.65}
 .due-study .server-study-decks{padding:14px;background:#e7ecdf;border:1px solid #c5d0b9;border-radius:10px}
 .due-study .server-study-decks label{font-weight:600}

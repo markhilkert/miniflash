@@ -9,6 +9,7 @@ const gradeHelp = element('grade-help');
 const statusNotice = element('status');
 const card = element('card');
 const question = element('question');
+const draft = element('draft');
 const answerPanel = element('answer-panel');
 const answer = element('answer');
 const reveal = element('reveal');
@@ -24,6 +25,8 @@ let loadingCatalog = true;
 let busy = false;
 let paused = false;
 let choosingDeck = false;
+let staleDraft = false;
+let pausedDraft = null;
 // Keep an unconfirmed rating only in this tab, with its original URL and body.
 let pendingReview = null;
 
@@ -43,7 +46,8 @@ function post({ path, body }) {
 
 function updateControls() {
   importButton.disabled = deckPicker.disabled = busy || loadingCatalog || paused || pendingReview !== null;
-  for (const button of [reveal, start, retry, refresh, ...ratings]) button.disabled = busy;
+  for (const button of [start, retry, refresh]) button.disabled = busy;
+  for (const button of [reveal, ...ratings]) button.disabled = busy || staleDraft;
   stop.disabled = busy || pendingReview !== null;
 }
 
@@ -64,6 +68,8 @@ async function runAction(action) {
 
 function clearCard() {
   snapshot = null;
+  staleDraft = false;
+  draft.value = '';
   for (const node of [card, answerPanel, reveal, start, retry, refresh, gradeHelp, ...ratings]) node.hidden = true;
   question.textContent = answer.textContent = '';
 }
@@ -130,14 +136,18 @@ function refreshOnReturn() {
     let replacement;
     try {
       const next = await readSnapshot();
-      if (snapshot && snapshot.deck_id === next.deck_id && snapshot.revision === next.revision &&
-          snapshot.card?.id === next.card?.id) {
+      if (snapshot && snapshot.deck_id === next.deck_id && snapshot.card?.id === next.card?.id) {
         // Server time can change the due counts without changing the revision.
         const statusChanged = snapshot.due_now !== next.due_now ||
           snapshot.new_remaining !== next.new_remaining || snapshot.next_due_at !== next.next_due_at;
         snapshot = next;
+        staleDraft = false;
         if (statusChanged || !refresh.hidden) showQueueStatus(next);
         refresh.hidden = next.card !== null;
+      } else if (snapshot?.card && draft.value !== '') {
+        staleDraft = true;
+        statusNotice.textContent = 'This card is no longer current. Your answer is still here. Choose Refresh due cards to move on.';
+        refresh.hidden = false;
       } else {
         replacement = showSnapshot(next);
       }
@@ -234,7 +244,7 @@ importFile.addEventListener('change', () => {
   });
 });
 reveal.addEventListener('click', () => {
-  if (busy || reveal.hidden || !snapshot?.card) return;
+  if (busy || staleDraft || reveal.hidden || !snapshot?.card) return;
   showCardSide(answer, snapshot.card.back, snapshot.card.content_format);
   answerPanel.hidden = false;
   reveal.hidden = true;
@@ -243,7 +253,7 @@ reveal.addEventListener('click', () => {
   answer.focus();
 });
 for (const button of ratings) button.addEventListener('click', () => {
-  if (busy || button.hidden || !snapshot?.card || pendingReview !== null) return;
+  if (busy || staleDraft || button.hidden || !snapshot?.card || pendingReview !== null) return;
   pendingReview = {
     path: duePath('/reviews'),
     body: JSON.stringify({
@@ -268,6 +278,8 @@ refresh.addEventListener('click', () => {
 stop.addEventListener('click', () => {
   if (stop.disabled) return;
   paused = true;
+  pausedDraft = snapshot?.card && draft.value !== '' ?
+    { path: duePath(), cardId: snapshot.card.id, text: draft.value } : null;
   clearCard();
   stop.hidden = true;
   resume.hidden = false;
@@ -279,7 +291,14 @@ resume.addEventListener('click', () => {
   paused = false;
   stop.hidden = false;
   resume.hidden = true;
-  void runAction(() => loadSnapshot());
+  void runAction(async () => {
+    const focus = await loadSnapshot();
+    if (pausedDraft?.path === duePath() && pausedDraft.cardId === snapshot?.card?.id) {
+      draft.value = pausedDraft.text;
+    }
+    pausedDraft = null;
+    return focus;
+  });
 });
 
 document.addEventListener('visibilitychange', refreshOnReturn);
