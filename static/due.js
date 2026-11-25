@@ -25,6 +25,9 @@ let loadingCatalog = true;
 let busy = false;
 let paused = false;
 let choosingDeck = false;
+let activeSession = false;
+let dueTimer = null;
+let lastTimedDue = null;
 let staleDraft = false;
 let pausedDraft = null;
 // Keep an unconfirmed rating only in this tab, with its original URL and body.
@@ -46,7 +49,8 @@ function post({ path, body }) {
 
 function updateControls() {
   importButton.disabled = deckPicker.disabled = busy || loadingCatalog || paused || pendingReview !== null;
-  for (const button of [start, retry, refresh]) button.disabled = busy;
+  for (const button of [start, retry]) button.disabled = busy;
+  refresh.disabled = busy || pendingReview !== null;
   for (const button of [reveal, ...ratings]) button.disabled = busy || staleDraft;
   stop.disabled = busy || pendingReview !== null;
 }
@@ -63,10 +67,12 @@ async function runAction(action) {
   } finally {
     busy = false;
     updateControls();
+    scheduleDueCheck();
   }
 }
 
 function clearCard() {
+  cancelDueCheck();
   snapshot = null;
   staleDraft = false;
   draft.value = '';
@@ -116,12 +122,48 @@ async function readSnapshot() {
   return response.json();
 }
 
-async function loadSnapshot(focus = true) {
+function canContinueStudy() {
+  return activeSession && document.visibilityState === 'visible' &&
+    !paused && !choosingDeck && !staleDraft && !pausedDraft && pendingReview === null;
+}
+
+function cancelDueCheck() {
+  clearTimeout(dueTimer);
+  dueTimer = null;
+}
+
+function endStudySession() {
+  activeSession = false;
+  lastTimedDue = null;
+  cancelDueCheck();
+}
+
+function scheduleDueCheck() {
+  cancelDueCheck();
+  if (busy || !canContinueStudy() || !snapshot || snapshot.card || snapshot.new_remaining !== 0) return;
+  const dueAt = snapshot.next_due_at;
+  if (!dueAt || dueAt === lastTimedDue) return;
+  const delay = Date.parse(dueAt) - Date.now();
+  if (!(delay > 0 && delay <= 10 * 60 * 1000)) return;
+  dueTimer = setTimeout(() => {
+    dueTimer = null;
+    if (busy || !canContinueStudy()) return;
+    // One automatic check per deadline; a slow server clock cannot cause a polling loop.
+    lastTimedDue = dueAt;
+    refreshOnReturn();
+  }, delay);
+}
+
+async function loadSnapshot({ focus = true, afterReview = false } = {}) {
   clearCard();
   statusNotice.textContent = 'Loading due cards…';
   let nextFocus;
   try {
-    nextFocus = showSnapshot(await readSnapshot());
+    const next = await readSnapshot();
+    nextFocus = showSnapshot(next);
+    if (afterReview && !next.card && next.new_remaining > 0 && canContinueStudy()) {
+      nextFocus = await startCard();
+    }
   } catch {
     nextFocus = offerRefresh('Could not load due cards. Try refreshing.');
   }
@@ -248,7 +290,7 @@ async function submitReview() {
 
   if (response?.ok) {
     pendingReview = null;
-    return loadSnapshot();
+    return loadSnapshot({ afterReview: true });
   }
   if (response?.status === 409) {
     pendingReview = null;
@@ -270,20 +312,28 @@ async function submitReview() {
 
 deckPicker.addEventListener('change', () => {
   if (deckPicker.disabled) return;
+  endStudySession();
   pausedDraft = null;
-  void runAction(() => loadSnapshot());
+  void runAction(loadSnapshot);
 });
 importButton.addEventListener('click', () => {
   if (importButton.disabled || choosingDeck) return;
   choosingDeck = true;
+  cancelDueCheck();
   importFile.click();
 });
-importFile.addEventListener('cancel', () => { choosingDeck = false; });
+importFile.addEventListener('cancel', () => {
+  choosingDeck = false;
+  scheduleDueCheck();
+});
 importFile.addEventListener('change', () => {
   choosingDeck = false;
   const file = importFile.files[0];
   importFile.value = '';
-  if (!file || importButton.disabled) return;
+  if (!file || importButton.disabled) {
+    scheduleDueCheck();
+    return;
+  }
   void runAction(async () => {
     importNotice.textContent = 'Importing server deck…';
     const { deck, message } = await importStudyDeck(file, serverRequest);
@@ -292,6 +342,7 @@ importFile.addEventListener('change', () => {
     const isSameDeck = deckPicker.value === deck.deck_id;
     updateStudyDeckOption(deckPicker, deck);
     if (isSameDeck) return refreshQueue({ holdDirty: true });
+    endStudySession();
     deckPicker.value = deck.deck_id;
     pausedDraft = null;
     return loadSnapshot();
@@ -299,6 +350,7 @@ importFile.addEventListener('change', () => {
 });
 reveal.addEventListener('click', () => {
   if (busy || staleDraft || reveal.hidden || !snapshot?.card) return;
+  activeSession = true;
   showCardSide(answer, snapshot.card.back, snapshot.card.content_format);
   answerPanel.hidden = false;
   reveal.hidden = true;
@@ -321,17 +373,20 @@ for (const button of ratings) button.addEventListener('click', () => {
   void runAction(submitReview);
 });
 start.addEventListener('click', () => {
-  if (!start.hidden && snapshot?.card === null && snapshot.new_remaining > 0) void runAction(startCard);
+  if (start.disabled || start.hidden || snapshot?.card !== null || snapshot.new_remaining === 0) return;
+  activeSession = true;
+  void runAction(startCard);
 });
 retry.addEventListener('click', () => {
   if (!retry.hidden && pendingReview !== null) void runAction(submitReview);
 });
 refresh.addEventListener('click', () => {
-  if (!refresh.hidden) void runAction(refreshQueue);
+  if (!refresh.hidden && !refresh.disabled && pendingReview === null) void runAction(refreshQueue);
 });
 stop.addEventListener('click', () => {
   if (stop.disabled) return;
   paused = true;
+  endStudySession();
   if (snapshot?.card) {
     pausedDraft = draft.value !== '' ? { path: duePath(), cardId: snapshot.card.id, text: draft.value } : null;
   }
@@ -349,10 +404,14 @@ resume.addEventListener('click', () => {
   void runAction(refreshQueue);
 });
 
-document.addEventListener('visibilitychange', refreshOnReturn);
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') refreshOnReturn();
+  else cancelDueCheck();
+});
+window.addEventListener('pagehide', cancelDueCheck);
 window.addEventListener('pageshow', event => {
   if (event.persisted) refreshOnReturn();
 });
 
 void loadCatalog();
-void runAction(() => loadSnapshot(false));
+void runAction(() => loadSnapshot({ focus: false }));
