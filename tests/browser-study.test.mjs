@@ -998,7 +998,7 @@ test('Due Today refreshes new-card availability when an empty open deck changes'
   }
 });
 
-test('Due Today continues an active session and brings short retries back when actually due', { timeout: 35000 }, async () => {
+test('Due Today continues an active session, offers an early retry, and then waits for the learning step', { timeout: 35000 }, async () => {
   const module = process.env.FLASH_ME_PLAYWRIGHT_MODULE;
   const executable = process.env.FLASH_ME_CHROME;
   assert.ok(module && executable, 'Provide Playwright-core and Chrome as described in README.');
@@ -1088,6 +1088,10 @@ test('Due Today continues an active session and brings short retries back when a
     await grade('Easy');
     await card(2);
     await grade('Wrong');
+    await card(2); // No remaining new or ready cards: allow one early retry.
+    await visible(page, '#due-status', 'Retrying a missed card early.');
+    assert.equal((await queue()).learn_ahead, true);
+    await grade('Wrong');
     await visible(page, '#due-status', 'Next review:');
     const waiting = await queue();
     assert.equal(waiting.card, null);
@@ -1102,7 +1106,7 @@ test('Due Today continues an active session and brings short retries back when a
     await page.clock.fastForward(1500);
     await card(2); // Foreground timer, no manual reload/start and never an early rating.
     assert.equal(posts.filter(path => path.endsWith('/start')).length, 4);
-    assert.equal(posts.filter(path => path.endsWith('/reviews')).length, 4);
+    assert.equal(posts.filter(path => path.endsWith('/reviews')).length, 5);
 
     // If the response was sampled before the retry deadline but reaches the tab
     // after it, don't leave the empty view stuck until manual refresh.
