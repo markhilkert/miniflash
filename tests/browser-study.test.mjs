@@ -1046,8 +1046,32 @@ test('Due Today continues an active session and brings short retries back when a
       await show.click();
       await page.getByRole('button', { name, exact: true }).click();
     }
+    async function holdNextQueueRead() {
+      let captured, release;
+      const sampled = new Promise(resolve => { captured = resolve; });
+      const permit = new Promise(resolve => { release = resolve; });
+      await page.route('**/api/srs/due?*', async route => {
+        const sent = await route.fetch();
+        captured();
+        await permit;
+        await route.fulfill({ response: sent });
+      }, { times: 1 });
+      return { sampled, release };
+    }
+    const visibility = value => page.evaluate(state => {
+      Object.defineProperty(document, 'visibilityState', { value: state, configurable: true });
+      document.dispatchEvent(new Event('visibilitychange'));
+    }, value);
     await card(0);
+    const hiddenGrade = await holdNextQueueRead();
     await grade('Wrong');
+    await hiddenGrade.sampled;
+    await visibility('hidden');
+    hiddenGrade.release();
+    await visible(page, '#due-status', 'No reviews are ready.');
+    await page.waitForFunction(() => !document.getElementById('due-stop').disabled);
+    assert.equal(posts.filter(path => path.endsWith('/start')).length, 1, 'no hidden automatic write');
+    await visibility('visible');
     await card(1); // A not-yet-due miss must not displace a new card.
     assert.equal(await beginStudy.isVisible(), false);
     time += 60_000;
@@ -1074,6 +1098,23 @@ test('Due Today continues an active session and brings short retries back when a
     await card(2); // Foreground timer, no manual reload/start and never an early rating.
     assert.equal(posts.filter(path => path.endsWith('/start')).length, 3);
     assert.equal(posts.filter(path => path.endsWith('/reviews')).length, 4);
+
+    // If the response was sampled before the retry deadline but reaches the tab
+    // after it, don't leave the empty view stuck until manual refresh.
+    const overdueRead = await holdNextQueueRead();
+    await grade('Wrong');
+    await overdueRead.sampled;
+    const overdue = await queue();
+    const readyAt = Date.parse(overdue.next_due_at);
+    assert.equal(overdue.card, null);
+    assert.ok(Number.isFinite(readyAt));
+    await writeFile(clock, String(readyAt + 1000));
+    await page.clock.setSystemTime(new Date(readyAt + 1000));
+    overdueRead.release();
+    await page.waitForFunction(() => !document.getElementById('due-stop').disabled);
+    await page.clock.fastForward(1500);
+    await card(2);
+    assert.equal(posts.filter(path => path.endsWith('/start')).length, 3);
   } finally {
     try { await browser?.close(); }
     finally {
