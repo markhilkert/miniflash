@@ -1016,12 +1016,7 @@ test('Due Today continues an active session and brings short retries back when a
       chromiumSandbox: true, timeout: 10000, args: ['--disable-background-networking'] });
     const context = await browser.newContext({ serviceWorkers: 'block', viewport: { width: 390, height: 844 } });
     const posts = [];
-    await context.route('**/*', route => {
-      const url = new URL(route.request().url());
-      if (url.origin !== origin) return route.abort();
-      if (route.request().method() === 'POST') posts.push(url.pathname);
-      return route.continue();
-    });
+    await context.route('**/*', route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
     const fixture = { deck: 'Synthetic study session', deck_id: 'qa-continue', cards: [
       { id: 'one', front: 'First new card in session?', back: 'First reference.' },
       { id: 'two', front: 'Second new card in session?', back: 'Second reference.' },
@@ -1031,6 +1026,9 @@ test('Due Today continues an active session and brings short retries back when a
     const path = origin + '/api/srs/due?source=custom&deck_id=' + fixture.deck_id;
     const queue = async () => (await context.request.get(path)).json();
     const page = await context.newPage();
+    page.on('request', request => {
+      if (request.method() === 'POST') posts.push(new URL(request.url()).pathname);
+    });
     page.setDefaultTimeout(3500);
     await page.clock.install({ time: new Date(time) });
     await page.goto(origin + '/due');
@@ -1074,11 +1072,18 @@ test('Due Today continues an active session and brings short retries back when a
     await visibility('visible');
     await card(1); // A not-yet-due miss must not displace a new card.
     assert.equal(await beginStudy.isVisible(), false);
-    time += 60_000;
-    await writeFile(clock, String(time));
-    await page.clock.setSystemTime(new Date(time));
+    // Advance the server clock between the authoritative empty GET and the
+    // automatic POST. The server must reject new-card introduction in this gap.
+    const rejectedStart = page.waitForResponse(r => new URL(r.url()).pathname === '/api/srs/due/start' && r.status() === 409);
+    await page.route('**/api/srs/due/start?*', async route => {
+      time += 60_000;
+      await writeFile(clock, String(time));
+      await route.continue();
+    }, { times: 1 });
     await grade('Easy');
-    await card(0); // Once ready, a missed card outranks an unseen card.
+    assert.equal((await rejectedStart).status(), 409);
+    await card(0); // Current client reconciles once; due card wins without another click.
+    await page.clock.setSystemTime(new Date(time));
     assert.equal((await queue()).new_remaining, 1);
     await grade('Easy');
     await card(2);
@@ -1096,7 +1101,7 @@ test('Due Today continues an active session and brings short retries back when a
     await writeFile(clock, String(time + 60_000));
     await page.clock.fastForward(1500);
     await card(2); // Foreground timer, no manual reload/start and never an early rating.
-    assert.equal(posts.filter(path => path.endsWith('/start')).length, 3);
+    assert.equal(posts.filter(path => path.endsWith('/start')).length, 4);
     assert.equal(posts.filter(path => path.endsWith('/reviews')).length, 4);
 
     // If the response was sampled before the retry deadline but reaches the tab
@@ -1114,7 +1119,7 @@ test('Due Today continues an active session and brings short retries back when a
     await page.waitForFunction(() => !document.getElementById('due-stop').disabled);
     await page.clock.fastForward(1500);
     await card(2);
-    assert.equal(posts.filter(path => path.endsWith('/start')).length, 3);
+    assert.equal(posts.filter(path => path.endsWith('/start')).length, 4);
   } finally {
     try { await browser?.close(); }
     finally {
