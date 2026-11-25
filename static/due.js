@@ -159,7 +159,7 @@ function scheduleDueCheck() {
 async function continueStudy(focus) {
   if (!continueAfterReview || !snapshot || !canContinueStudy()) return focus;
   continueAfterReview = false;
-  if (!snapshot.card && snapshot.new_remaining > 0) return startCard();
+  if (!snapshot.card && snapshot.new_remaining > 0) return startCard({ automatic: true });
   return focus;
 }
 
@@ -269,14 +269,24 @@ async function loadCatalog() {
   }
 }
 
-async function startCard() {
+async function startCard({ automatic = false } = {}) {
   const body = JSON.stringify({ revision: snapshot.revision });
   clearCard();
   statusNotice.textContent = 'Starting one new card…';
   try {
     const response = await post({ path: duePath('/start'), body });
     if (response.ok) return showSnapshot(await response.json());
-    if (response.status === 409) return offerRefresh('The queue changed. Refresh before starting a new card.');
+    if (response.status === 409) {
+      if (automatic) {
+        try {
+          // Something may have become due since the last read. Never repeat the start.
+          return showSnapshot(await readSnapshot());
+        } catch {
+          return offerRefresh('The queue changed. Could not update due cards. Try refreshing.');
+        }
+      }
+      return offerRefresh('The queue changed. Refresh before starting a new card.');
+    }
   } catch {
     // A lost response may mean the card already started. Refresh rather than start another.
   }
