@@ -128,26 +128,62 @@ async function loadSnapshot(focus = true) {
   return focus ? nextFocus : null;
 }
 
+function sameCard(next) {
+  return snapshot && snapshot.deck_id === next.deck_id && snapshot.card?.id === next.card?.id;
+}
+
+function updateOpenCard(next) {
+  // Server time can change the due counts without changing the revision.
+  const statusChanged = snapshot.due_now !== next.due_now ||
+    snapshot.new_remaining !== next.new_remaining || snapshot.next_due_at !== next.next_due_at;
+  snapshot = next;
+  staleDraft = false;
+  if (statusChanged || !refresh.hidden) showQueueStatus(next);
+  refresh.hidden = next.card !== null;
+}
+
+function retainStaleDraft() {
+  staleDraft = true;
+  statusNotice.textContent = 'This card or queue changed. Your answer is still here. Choose Refresh due cards to continue.';
+  refresh.hidden = false;
+  return refresh;
+}
+
+async function refreshQueue() {
+  try {
+    const next = await readSnapshot();
+    if (snapshot?.card && draft.value !== '' && sameCard(next)) {
+      updateOpenCard(next);
+      return;
+    }
+    const focus = showSnapshot(next);
+    if (pausedDraft?.path === duePath() && pausedDraft.cardId === next.card?.id) {
+      draft.value = pausedDraft.text;
+    }
+    pausedDraft = null;
+    return focus;
+  } catch {
+    // An explicit refresh or Resume does not discard text unless a response identifies the next card.
+    statusNotice.textContent = 'Could not update due cards. Try refreshing.';
+    refresh.hidden = false;
+    return refresh;
+  }
+}
+
 function refreshOnReturn() {
   // A native file chooser can send the page to the background and back before delivering the file.
-  if (document.visibilityState !== 'visible' || busy || paused || choosingDeck || pendingReview !== null) return;
+  if (document.visibilityState !== 'visible' || busy || paused || pausedDraft || choosingDeck || pendingReview !== null) return;
   const active = document.activeElement;
   void runAction(async () => {
     let replacement;
     try {
       const next = await readSnapshot();
-      if (snapshot && snapshot.deck_id === next.deck_id && snapshot.card?.id === next.card?.id) {
-        // Server time can change the due counts without changing the revision.
-        const statusChanged = snapshot.due_now !== next.due_now ||
-          snapshot.new_remaining !== next.new_remaining || snapshot.next_due_at !== next.next_due_at;
-        snapshot = next;
-        staleDraft = false;
-        if (statusChanged || !refresh.hidden) showQueueStatus(next);
-        refresh.hidden = next.card !== null;
+      if (staleDraft && draft.value !== '') {
+        replacement = retainStaleDraft();
+      } else if (sameCard(next)) {
+        updateOpenCard(next);
       } else if (snapshot?.card && draft.value !== '') {
-        staleDraft = true;
-        statusNotice.textContent = 'This card is no longer current. Your answer is still here. Choose Refresh due cards to move on.';
-        refresh.hidden = false;
+        replacement = retainStaleDraft();
       } else {
         replacement = showSnapshot(next);
       }
@@ -157,7 +193,8 @@ function refreshOnReturn() {
       refresh.hidden = false;
     }
     // Disabling controls can blur them. Don't steal focus if the reader moved it.
-    if (active !== document.body && (document.activeElement === active || document.activeElement === document.body)) {
+    if (active !== draft && active !== document.body &&
+        (document.activeElement === active || document.activeElement === document.body)) {
       return active.getClientRects().length ? active : replacement;
     }
   });
@@ -208,6 +245,11 @@ async function submitReview() {
   }
   if (response?.status === 409) {
     pendingReview = null;
+    if (draft.value !== '') {
+      gradeHelp.hidden = false;
+      for (const button of ratings) button.hidden = false;
+      return retainStaleDraft();
+    }
     return offerRefresh('The card or queue changed, or the card is no longer due. Refresh to see what is ready.');
   }
   if (response?.status >= 400 && response.status < 500 && ![408, 425, 429].includes(response.status)) {
@@ -220,7 +262,9 @@ async function submitReview() {
 }
 
 deckPicker.addEventListener('change', () => {
-  if (!deckPicker.disabled) void runAction(() => loadSnapshot());
+  if (deckPicker.disabled) return;
+  pausedDraft = null;
+  void runAction(() => loadSnapshot());
 });
 importButton.addEventListener('click', () => {
   if (importButton.disabled || choosingDeck) return;
@@ -240,6 +284,7 @@ importFile.addEventListener('change', () => {
     if (!deck) return importButton;
     updateStudyDeckOption(deckPicker, deck);
     deckPicker.value = deck.deck_id;
+    pausedDraft = null;
     return loadSnapshot();
   });
 });
@@ -273,13 +318,14 @@ retry.addEventListener('click', () => {
   if (!retry.hidden && pendingReview !== null) void runAction(submitReview);
 });
 refresh.addEventListener('click', () => {
-  if (!refresh.hidden) void runAction(() => loadSnapshot());
+  if (!refresh.hidden) void runAction(refreshQueue);
 });
 stop.addEventListener('click', () => {
   if (stop.disabled) return;
   paused = true;
-  pausedDraft = snapshot?.card && draft.value !== '' ?
-    { path: duePath(), cardId: snapshot.card.id, text: draft.value } : null;
+  if (snapshot?.card) {
+    pausedDraft = draft.value !== '' ? { path: duePath(), cardId: snapshot.card.id, text: draft.value } : null;
+  }
   clearCard();
   stop.hidden = true;
   resume.hidden = false;
@@ -291,14 +337,7 @@ resume.addEventListener('click', () => {
   paused = false;
   stop.hidden = false;
   resume.hidden = true;
-  void runAction(async () => {
-    const focus = await loadSnapshot();
-    if (pausedDraft?.path === duePath() && pausedDraft.cardId === snapshot?.card?.id) {
-      draft.value = pausedDraft.text;
-    }
-    pausedDraft = null;
-    return focus;
-  });
+  void runAction(refreshQueue);
 });
 
 document.addEventListener('visibilitychange', refreshOnReturn);
