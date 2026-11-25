@@ -139,6 +139,7 @@ function updateOpenCard(next) {
   snapshot = next;
   staleDraft = false;
   if (statusChanged || !refresh.hidden) showQueueStatus(next);
+  start.hidden = next.card !== null || next.new_remaining === 0;
   refresh.hidden = next.card !== null;
 }
 
@@ -149,12 +150,18 @@ function retainStaleDraft() {
   return refresh;
 }
 
-async function refreshQueue() {
+async function refreshQueue({ holdDirty = false } = {}) {
   try {
     const next = await readSnapshot();
     if (snapshot?.card && draft.value !== '' && sameCard(next)) {
       updateOpenCard(next);
       return;
+    }
+    if (holdDirty && snapshot?.card && draft.value !== '') return retainStaleDraft();
+    if (holdDirty && pausedDraft && pausedDraft.cardId !== next.card?.id) {
+      statusNotice.textContent = 'This card or queue changed. Choose Refresh due cards to continue.';
+      refresh.hidden = false;
+      return refresh;
     }
     const focus = showSnapshot(next);
     if (pausedDraft?.path === duePath() && pausedDraft.cardId === next.card?.id) {
@@ -282,7 +289,9 @@ importFile.addEventListener('change', () => {
     const { deck, message } = await importStudyDeck(file, serverRequest);
     importNotice.textContent = message;
     if (!deck) return importButton;
+    const isSameDeck = deckPicker.value === deck.deck_id;
     updateStudyDeckOption(deckPicker, deck);
+    if (isSameDeck) return refreshQueue({ holdDirty: true });
     deckPicker.value = deck.deck_id;
     pausedDraft = null;
     return loadSnapshot();
