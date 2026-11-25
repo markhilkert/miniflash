@@ -1164,6 +1164,7 @@ test('Due Today never carries an earlier reveal into a same-card retry graded on
     const path = origin + '/api/srs/due?source=custom&deck_id=' + deck.deck_id;
     const a = await first.newPage();
     const b = await second.newPage();
+    const parked = await first.newPage();
     const choose = async page => {
       page.setDefaultTimeout(3500);
       await page.goto(origin + '/due');
@@ -1178,6 +1179,11 @@ test('Due Today never carries an earlier reveal into a same-card retry graded on
     const easy = a.getByRole('button', { name: 'Easy', exact: true });
     await show.click();
     await easy.waitFor();
+    await choose(parked);
+    const parkedDraft = parked.getByLabel('Your answer');
+    await parkedDraft.fill('A draft I stopped on.');
+    await parked.getByRole('button', { name: 'Stop session', exact: true }).click();
+    assert.equal(await parkedDraft.isVisible(), false);
     await b.getByRole('button', { name: 'Show answer', exact: true }).click();
     await b.getByRole('button', { name: 'Wrong', exact: true }).click();
     await visible(b, '#due-status', 'Retrying a missed card early.');
@@ -1195,6 +1201,17 @@ test('Due Today never carries an earlier reveal into a same-card retry graded on
     await show.waitFor();
     assert.equal(await easy.isVisible(), false, 'a fresh reveal is required');
     assert.equal(await draft.inputValue(), '');
+
+    await parked.getByRole('button', { name: 'Resume session', exact: true }).click();
+    await parkedDraft.waitFor();
+    assert.equal(await parkedDraft.inputValue(), 'A draft I stopped on.', 'Resume must not silently discard a replaced draft');
+    assert.equal(await parkedDraft.isEditable(), false, 'a stale draft is available to copy, not to submit');
+    const parkedShow = parked.getByRole('button', { name: 'Show answer', exact: true });
+    assert.equal(await parkedShow.isEnabled(), false);
+    await parked.getByRole('button', { name: 'Refresh due cards', exact: true }).click();
+    await parkedShow.waitFor();
+    assert.equal(await parkedShow.isEnabled(), true);
+    assert.equal(await parkedDraft.inputValue(), '');
   } finally {
     try { await browser?.close(); }
     finally {
