@@ -26,6 +26,7 @@ let busy = false;
 let paused = false;
 let choosingDeck = false;
 let activeSession = false;
+let continueAfterReview = false;
 let dueTimer = null;
 let lastTimedDue = null;
 let staleDraft = false;
@@ -134,6 +135,7 @@ function cancelDueCheck() {
 
 function endStudySession() {
   activeSession = false;
+  continueAfterReview = false;
   lastTimedDue = null;
   cancelDueCheck();
 }
@@ -144,26 +146,29 @@ function scheduleDueCheck() {
   const dueAt = snapshot.next_due_at;
   if (!dueAt || dueAt === lastTimedDue) return;
   const delay = Date.parse(dueAt) - Date.now();
-  if (!(delay > 0 && delay <= 10 * 60 * 1000)) return;
+  if (!(Math.abs(delay) <= 10 * 60 * 1000)) return;
   dueTimer = setTimeout(() => {
     dueTimer = null;
     if (busy || !canContinueStudy()) return;
     // One automatic check per deadline; a slow server clock cannot cause a polling loop.
     lastTimedDue = dueAt;
-    refreshOnReturn();
-  }, delay);
+    refreshOnReturn({ readOnly: true });
+  }, Math.max(0, delay));
 }
 
-async function loadSnapshot({ focus = true, afterReview = false } = {}) {
+async function continueStudy(focus) {
+  if (!continueAfterReview || !snapshot || !canContinueStudy()) return focus;
+  continueAfterReview = false;
+  if (!snapshot.card && snapshot.new_remaining > 0) return startCard();
+  return focus;
+}
+
+async function loadSnapshot({ focus = true } = {}) {
   clearCard();
   statusNotice.textContent = 'Loading due cards…';
   let nextFocus;
   try {
-    const next = await readSnapshot();
-    nextFocus = showSnapshot(next);
-    if (afterReview && !next.card && next.new_remaining > 0 && canContinueStudy()) {
-      nextFocus = await startCard();
-    }
+    nextFocus = await continueStudy(showSnapshot(await readSnapshot()));
   } catch {
     nextFocus = offerRefresh('Could not load due cards. Try refreshing.');
   }
@@ -210,7 +215,7 @@ async function refreshQueue({ holdDirty = false } = {}) {
       draft.value = pausedDraft.text;
     }
     pausedDraft = null;
-    return focus;
+    return continueStudy(focus);
   } catch {
     // An explicit refresh or Resume does not discard text unless a response identifies the next card.
     statusNotice.textContent = 'Could not update due cards. Try refreshing.';
@@ -219,7 +224,7 @@ async function refreshQueue({ holdDirty = false } = {}) {
   }
 }
 
-function refreshOnReturn() {
+function refreshOnReturn({ readOnly = false } = {}) {
   // A native file chooser can send the page to the background and back before delivering the file.
   if (document.visibilityState !== 'visible' || busy || paused || pausedDraft || choosingDeck || pendingReview !== null) return;
   const active = document.activeElement;
@@ -236,6 +241,7 @@ function refreshOnReturn() {
       } else {
         replacement = showSnapshot(next);
       }
+      if (!readOnly) replacement = await continueStudy(replacement);
     } catch {
       // A transient read failure is not a reason to discard the opened card.
       statusNotice.textContent = 'Could not update due cards. Try refreshing.';
@@ -290,7 +296,8 @@ async function submitReview() {
 
   if (response?.ok) {
     pendingReview = null;
-    return loadSnapshot({ afterReview: true });
+    continueAfterReview = activeSession;
+    return loadSnapshot();
   }
   if (response?.status === 409) {
     pendingReview = null;
@@ -375,6 +382,7 @@ for (const button of ratings) button.addEventListener('click', () => {
 start.addEventListener('click', () => {
   if (start.disabled || start.hidden || snapshot?.card !== null || snapshot.new_remaining === 0) return;
   activeSession = true;
+  continueAfterReview = false;
   void runAction(startCard);
 });
 retry.addEventListener('click', () => {
