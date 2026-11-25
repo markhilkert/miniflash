@@ -1,4 +1,5 @@
 import { importStudyDeck, updateStudyDeckOption } from './study-deck.js';
+import { dueAnswerFeedback } from './due-answer-feedback.js';
 
 const element = name => document.getElementById('due-' + name);
 const deckPicker = element('deck');
@@ -33,9 +34,16 @@ let staleDraft = false;
 let pausedDraft = null;
 // Keep an unconfirmed rating only in this tab, with its original URL and body.
 let pendingReview = null;
+let feedbackAvailable = false;
+const feedback = dueAnswerFeedback({
+  panel: element('feedback-panel'), button: element('feedback'), status: element('feedback-status'),
+  draft, post,
+});
 
 function serverRequest(path, options) {
-  return fetch(path, { ...options, redirect: 'error', signal: AbortSignal.timeout(10000) });
+  const deadline = AbortSignal.timeout(10000);
+  const signal = options?.signal ? AbortSignal.any([options.signal, deadline]) : deadline;
+  return fetch(path, { ...options, redirect: 'error', signal });
 }
 
 function duePath(suffix = '') {
@@ -44,8 +52,8 @@ function duePath(suffix = '') {
   return '/api/srs/due' + suffix + '?' + new URLSearchParams(query);
 }
 
-function post({ path, body }) {
-  return serverRequest(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
+function post({ path, body, signal }) {
+  return serverRequest(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, signal });
 }
 
 function updateControls() {
@@ -54,6 +62,12 @@ function updateControls() {
   refresh.disabled = busy || pendingReview !== null;
   for (const button of [reveal, ...ratings]) button.disabled = busy || staleDraft;
   stop.disabled = busy || pendingReview !== null;
+  feedback.update({
+    visible: feedbackAvailable && !answerPanel.hidden && Boolean(snapshot?.card),
+    ready: !busy && !staleDraft && pendingReview === null,
+    path: duePath('/feedback'),
+    snapshot,
+  });
 }
 
 async function runAction(action) {
@@ -73,6 +87,7 @@ async function runAction(action) {
 }
 
 function clearCard() {
+  feedback.clear();
   cancelDueCheck();
   snapshot = null;
   staleDraft = false;
@@ -121,6 +136,10 @@ function offerRefresh(message) {
 async function readSnapshot() {
   const response = await serverRequest(duePath());
   if (!response.ok) throw new Error();
+  feedbackAvailable = response.headers.get('Flash-Me-Answer-Feedback') === 'available';
+  element('draft-hint').textContent = feedbackAvailable
+    ? 'Optional. Stays in this tab unless you request feedback.'
+    : 'Optional. Stays in this tab.';
   return response.json();
 }
 
@@ -296,6 +315,7 @@ async function startCard({ automatic = false } = {}) {
 }
 
 async function submitReview() {
+  feedback.clear();
   retry.hidden = gradeHelp.hidden = true;
   for (const button of ratings) button.hidden = true;
   statusNotice.textContent = 'Saving rating…';
@@ -375,6 +395,7 @@ reveal.addEventListener('click', () => {
   reveal.hidden = true;
   gradeHelp.hidden = false;
   for (const button of ratings) button.hidden = false;
+  updateControls();
   answer.focus();
 });
 for (const button of ratings) button.addEventListener('click', () => {

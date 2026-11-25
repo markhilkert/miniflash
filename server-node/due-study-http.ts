@@ -8,10 +8,13 @@ import { admittedOrigin } from './local-http.ts';
 import { maxReviewBytes, readReviewBody } from './study-http.ts';
 import { StudyConflict } from './study-queue.ts';
 import { record } from './web-deck.ts';
+import { requestAnswerFeedback } from './due-answer-feedback.ts';
+import type { DueAnswerFeedback } from './due-answer-feedback.ts';
 
 const duePath = '/api/srs/due';
 const startPath = duePath + '/start';
 const reviewPath = duePath + '/reviews';
+const feedbackPath = duePath + '/feedback';
 
 function fail(reply: FastifyReply, status: number, error: string) {
   return reply.code(status).send({ error });
@@ -35,7 +38,10 @@ function validRevision(value: unknown): value is string {
   return stableReference(value, 128);
 }
 
-export function registerDueStudyRoutes(app: FastifyInstance, directory: string, clock = () => new Date()) {
+export function registerDueStudyRoutes(
+  app: FastifyInstance, directory: string, clock = () => new Date(),
+  { answerFeedback }: { answerFeedback?: DueAnswerFeedback } = {},
+) {
   const repository = dueStudyRepository(directory, clock);
   app.register(async scope => {
     scope.addHook('onRequest', async (request, reply) => {
@@ -74,18 +80,53 @@ export function registerDueStudyRoutes(app: FastifyInstance, directory: string, 
       return fail(reply, 400, 'Invalid request JSON.');
     });
 
-    function withQueue(request: FastifyRequest, reply: FastifyReply, action: (source: DueSource) => unknown) {
+    async function withQueue(request: FastifyRequest, reply: FastifyReply, action: (source: DueSource) => unknown) {
       const source = readSource(request);
       if (!source) return fail(reply, 400, 'Choose the bundled deck or one custom deck ID.');
-      try { return action(source); }
+      try { return await action(source); }
       catch (error) {
         if (error instanceof StudyConflict) return fail(reply, 409, error.message);
         return fail(reply, 503, 'The Due Today store is unavailable.');
       }
     }
 
-    scope.get(duePath, async (request, reply) => withQueue(request, reply, source =>
-      repository.next(source) ?? fail(reply, 404, 'Custom deck not found.')));
+    scope.get(duePath, async (request, reply) => withQueue(request, reply, source => {
+      const next = repository.next(source);
+      if (!next) return fail(reply, 404, 'Custom deck not found.');
+      if (answerFeedback) reply.header('Flash-Me-Answer-Feedback', 'available');
+      return next;
+    }));
+
+    if (answerFeedback) scope.post(feedbackPath, { bodyLimit: maxReviewBytes }, async (request, reply) =>
+      withQueue(request, reply, async source => {
+        const input = request.body;
+        if (!record(input) || Object.keys(input).length !== 4) return fail(reply, 400, 'Invalid feedback fields.');
+        const { deck_id, card_id, revision, answer } = input;
+        if (!stableReference(deck_id) || !stableReference(card_id) || !validRevision(revision) ||
+            typeof answer !== 'string' || !answer.trim() || !answer.isWellFormed()) {
+          return fail(reply, 400, 'Invalid feedback fields.');
+        }
+        const next = repository.next(source);
+        if (!next?.card || next.deck_id !== deck_id || next.card.id !== card_id || next.revision !== revision) {
+          return fail(reply, 409, 'The card or queue changed. Refresh before requesting feedback.');
+        }
+        const { front, back } = next.card;
+        if (typeof front !== 'string' || typeof back !== 'string' || front.length > 8000 || back.length > 8000) {
+          return fail(reply, 422, 'This card is too long for answer feedback.');
+        }
+        const controller = new AbortController();
+        const disconnect = () => controller.abort();
+        reply.raw.once('close', disconnect);
+        try {
+          const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]);
+          const feedback = await requestAnswerFeedback(answerFeedback, { question: front, reference: back, answer }, signal);
+          return { feedback };
+        } catch {
+          if (!reply.raw.destroyed) return fail(reply, 503, 'Could not get feedback. You can still rate your answer.');
+        } finally {
+          reply.raw.removeListener('close', disconnect);
+        }
+      }));
 
     scope.post(startPath, { bodyLimit: maxReviewBytes }, async (request, reply) => withQueue(request, reply, source => {
       const input = request.body;

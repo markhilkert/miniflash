@@ -34,6 +34,11 @@
           <div class="answer-rule"></div>
           <div class="eyebrow">ANSWER</div>
           <div class="content" id="due-answer" tabindex="-1"></div>
+          <div id="due-feedback-panel" hidden>
+            <button type="button" id="due-feedback" class="small" aria-describedby="due-feedback-hint">Check my answer</button>
+            <p id="due-feedback-hint">Sends this card and your typed answer to the configured feedback provider. You choose the rating.</p>
+            <p id="due-feedback-status" role="status"></p>
+          </div>
         </div>
       </section>
       <div class="actions server-study-actions">
