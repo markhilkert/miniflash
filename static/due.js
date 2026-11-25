@@ -64,6 +64,7 @@ function updateControls() {
   for (const button of [start, retry]) button.disabled = busy;
   refresh.disabled = busy || pendingReview !== null;
   for (const button of [reveal, ...ratings]) button.disabled = busy || staleDraft;
+  draft.readOnly = staleDraft;
   stop.disabled = busy || pendingReview !== null;
   feedback.update({
     visible: feedbackAvailable && !answerPanel.hidden && Boolean(snapshot?.card),
@@ -237,9 +238,10 @@ async function refreshQueue({ holdDirty = false } = {}) {
     if (holdDirty && snapshot?.card && draft.value !== '') return retainStaleDraft();
     const resumeDraft = pausedDraft?.path === duePath() && sameAttempt(pausedDraft.snapshot, next);
     if (holdDirty && pausedDraft && !resumeDraft) {
-      statusNotice.textContent = 'This card or queue changed. Choose Refresh due cards to continue.';
-      refresh.hidden = false;
-      return refresh;
+      showSnapshot(pausedDraft.snapshot);
+      draft.value = pausedDraft.text;
+      pausedDraft = null;
+      return retainStaleDraft();
     }
     const focus = showSnapshot(next);
     if (resumeDraft) draft.value = pausedDraft.text;
@@ -451,7 +453,7 @@ resume.addEventListener('click', () => {
   paused = false;
   stop.hidden = false;
   resume.hidden = true;
-  void runAction(refreshQueue);
+  void runAction(() => refreshQueue({ holdDirty: true }));
 });
 
 document.addEventListener('visibilitychange', () => {

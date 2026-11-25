@@ -1209,7 +1209,7 @@ test('Due Today never carries an earlier reveal into a same-card retry graded on
     const parkedShow = parked.getByRole('button', { name: 'Show answer', exact: true });
     assert.equal(await parkedShow.isEnabled(), false);
     await parked.getByRole('button', { name: 'Refresh due cards', exact: true }).click();
-    await parkedShow.waitFor();
+    await parked.waitForFunction(() => !document.getElementById('due-reveal').disabled);
     assert.equal(await parkedShow.isEnabled(), true);
     assert.equal(await parkedDraft.inputValue(), '');
   } finally {
