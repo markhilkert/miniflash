@@ -93,7 +93,8 @@ function showQueueStatus(next) {
     const localTime = date.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
     when = ' Next review: ' + localTime + ' (' + Intl.DateTimeFormat().resolvedOptions().timeZone + ').';
   }
-  statusNotice.textContent = (next.card ? '' : 'No reviews are ready. ') + counts + when;
+  statusNotice.textContent = (next.learn_ahead ? 'Retrying a missed card early. ' :
+    next.card ? '' : 'No reviews are ready. ') + counts + when;
 }
 
 function showSnapshot(next) {
@@ -182,7 +183,8 @@ function sameCard(next) {
 function updateOpenCard(next) {
   // Server time can change the due counts without changing the revision.
   const statusChanged = snapshot.due_now !== next.due_now ||
-    snapshot.new_remaining !== next.new_remaining || snapshot.next_due_at !== next.next_due_at;
+    snapshot.new_remaining !== next.new_remaining || snapshot.next_due_at !== next.next_due_at ||
+    snapshot.learn_ahead !== next.learn_ahead;
   snapshot = next;
   staleDraft = false;
   if (statusChanged || !refresh.hidden) showQueueStatus(next);

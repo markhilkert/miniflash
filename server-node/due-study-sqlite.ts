@@ -10,6 +10,7 @@ export type DueSource = { kind: 'bundled' } | { kind: 'custom'; deckId: string }
 export type DueReview = { deck_id: string; card_id: string; request_id: string; rating: DueRating; revision: string };
 type Deck = { id: string; key: number | string; cards: CustomDeck['cards'] };
 type SavedCard = { card_id: string; dueMs: number; lastReviewMs: number | null; memory: string; profile: string };
+const learnAheadWindowMs = 10 * 60_000;
 
 function setup(db: DatabaseSync) {
   db.exec(`
@@ -57,6 +58,26 @@ function revisionFor(queue: string, deckVersion: Deck['key'], generation: number
   return createHash('sha256').update(JSON.stringify([scheduleProfile, queue, deckVersion, generation])).digest('hex');
 }
 
+function findLearnAheadCard(db: DatabaseSync, queue: string, deck: Deck, states: Map<string, SavedCard>, nowMs: number) {
+  const recentRatings = db.prepare(
+    'SELECT rating FROM fsrs_reviews WHERE queue = ? AND card_id = ? ORDER BY rowid DESC LIMIT 2',
+  );
+  let early: Deck['cards'][number] | undefined;
+  let earliest = nowMs + learnAheadWindowMs + 1;
+  for (const card of deck.cards) {
+    if (card.archived === true) continue;
+    const state = states.get(card.id);
+    if (!state || state.profile !== scheduleProfile || state.dueMs <= nowMs || state.dueMs >= earliest) continue;
+    const [last, previous] = recentRatings.all(queue, card.id);
+    // Only the first Wrong in a streak gets an early retry. If that also
+    // misses, wait for the real learning step instead of looping.
+    if (last?.rating !== 'wrong' || previous?.rating === 'wrong') continue;
+    early = card;
+    earliest = state.dueMs;
+  }
+  return early;
+}
+
 function currentQueue(db: DatabaseSync | undefined, source: DueSource, deck: Deck, now: Date) {
   const queue = queueKey(source, deck.id);
   const generation = (db?.prepare('SELECT generation FROM fsrs_queues WHERE queue = ?').get(queue)?.generation as number | undefined) ?? 0;
@@ -86,9 +107,13 @@ function currentQueue(db: DatabaseSync | undefined, source: DueSource, deck: Dec
       nextDue = Math.min(nextDue, state.dueMs);
     }
   }
+  const early = db && !firstReady && !firstNew && nextDue - nowMs <= learnAheadWindowMs
+    ? findLearnAheadCard(db, queue, deck, states, nowMs)
+    : undefined;
   return { queue, generation, states, firstNew, snapshot: {
-    deck_id: deck.id, revision: revisionFor(queue, deck.key, generation), card: firstReady ?? null,
+    deck_id: deck.id, revision: revisionFor(queue, deck.key, generation), card: firstReady ?? early ?? null,
     due_now: dueNow, new_remaining: newRemaining, next_due_at: nextDue === Infinity ? null : new Date(nextDue).toISOString(),
+    ...(early ? { learn_ahead: true as const } : {}),
   } };
 }
 
