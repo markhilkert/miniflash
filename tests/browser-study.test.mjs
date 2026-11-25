@@ -935,6 +935,21 @@ test('Due Today keeps optional typed answers local, visible on reveal and safe o
       ['card_id', 'deck_id', 'rating', 'request_id', 'revision']);
     assert.equal(posts.some(post => post.body.includes('Synthetic typed answer') || post.body.includes('Keep this while I return')), false);
     assert.deepEqual(external, []);
+
+    await reimportSelected('Title-only import with a blank answer');
+    const revealSurvived = await page.locator('#due-answer').isVisible();
+    if (!revealSurvived) await page.getByRole('button', { name: 'Show answer', exact: true }).click();
+    const declinedDraft = 'Synthetic answer to keep after a rejection.';
+    await draft.fill(declinedDraft);
+    const beforeDecline = await (await context.request.get(path + query)).json();
+    await page.route('**/api/srs/due/reviews?*', route =>
+      route.fulfill({ status: 403, json: { error: 'Synthetic privacy gate' } }), { times: 1 });
+    await page.getByRole('button', { name: 'Easy', exact: true }).click();
+    await page.getByRole('button', { name: 'Refresh due cards', exact: true }).waitFor();
+    await page.waitForFunction(() => !document.getElementById('due-stop').disabled);
+    assert.deepEqual(await (await context.request.get(path + query)).json(), beforeDecline, 'declined grade never changed the queue');
+    assert.deepEqual({ revealSurvived, afterDecline: await page.locator('#due-draft').inputValue() },
+      { revealSurvived: true, afterDecline: declinedDraft }, 'preserve the current attempt until a successful grade or explicit advance');
   } finally {
     try { await browser?.close(); }
     finally {
