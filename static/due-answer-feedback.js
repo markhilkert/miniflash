@@ -2,7 +2,7 @@ const feedbackEnvelopeBytes = 4096; // Keep in step with the Due Today JSON requ
 
 // Feedback is advisory. Its lifetime is tied to one rendered card and draft,
 // not to the queue's grade/retry machinery.
-export function dueAnswerFeedback({ panel, button, status, draft, post }) {
+export function dueAnswerFeedback({ panel, button, status, draft, post, onStaleReference }) {
   let context;
   let pending;
 
@@ -51,7 +51,7 @@ export function dueAnswerFeedback({ panel, button, status, draft, post }) {
       const result = response.ok ? await response.json() : null;
       if (!stillCurrent()) return;
       if (response.status === 409) {
-        status.textContent = 'This card changed. Refresh before requesting feedback.';
+        onStaleReference();
       } else if (response.status === 422) {
         status.textContent = 'This card is too long for answer feedback. You can still rate it.';
       } else {

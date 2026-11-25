@@ -37,7 +37,10 @@ let pendingReview = null;
 let feedbackAvailable = false;
 const feedback = dueAnswerFeedback({
   panel: element('feedback-panel'), button: element('feedback'), status: element('feedback-status'),
-  draft, post,
+  draft, post, onStaleReference: () => {
+    retainStaleDraft();
+    updateControls();
+  },
 });
 
 function serverRequest(path, options) {
@@ -153,11 +156,15 @@ function cancelDueCheck() {
   dueTimer = null;
 }
 
-function endStudySession() {
-  activeSession = false;
+function resetStudyContinuation() {
   continueAfterReview = false;
   lastTimedDue = null;
   cancelDueCheck();
+}
+
+function endStudySession() {
+  activeSession = false;
+  resetStudyContinuation();
 }
 
 function scheduleDueCheck() {
@@ -195,8 +202,9 @@ async function loadSnapshot({ focus = true } = {}) {
   return focus ? nextFocus : null;
 }
 
-function sameCard(next) {
-  return snapshot && snapshot.deck_id === next.deck_id && snapshot.card?.id === next.card?.id;
+function sameAttempt(current, next) {
+  return current && current.deck_id === next.deck_id && current.card?.id === next.card?.id &&
+    current.attempt_id === next.attempt_id;
 }
 
 function updateOpenCard(next) {
@@ -213,6 +221,7 @@ function updateOpenCard(next) {
 
 function retainStaleDraft() {
   staleDraft = true;
+  feedback.clear();
   statusNotice.textContent = 'This card or queue changed. Your answer is still here. Choose Refresh due cards to continue.';
   refresh.hidden = false;
   return refresh;
@@ -221,20 +230,19 @@ function retainStaleDraft() {
 async function refreshQueue({ holdDirty = false } = {}) {
   try {
     const next = await readSnapshot();
-    if (snapshot?.card && draft.value !== '' && sameCard(next)) {
+    if (snapshot?.card && draft.value !== '' && sameAttempt(snapshot, next)) {
       updateOpenCard(next);
       return;
     }
     if (holdDirty && snapshot?.card && draft.value !== '') return retainStaleDraft();
-    if (holdDirty && pausedDraft && pausedDraft.cardId !== next.card?.id) {
+    const resumeDraft = pausedDraft?.path === duePath() && sameAttempt(pausedDraft.snapshot, next);
+    if (holdDirty && pausedDraft && !resumeDraft) {
       statusNotice.textContent = 'This card or queue changed. Choose Refresh due cards to continue.';
       refresh.hidden = false;
       return refresh;
     }
     const focus = showSnapshot(next);
-    if (pausedDraft?.path === duePath() && pausedDraft.cardId === next.card?.id) {
-      draft.value = pausedDraft.text;
-    }
+    if (resumeDraft) draft.value = pausedDraft.text;
     pausedDraft = null;
     return continueStudy(focus);
   } catch {
@@ -255,7 +263,7 @@ function refreshOnReturn({ readOnly = false } = {}) {
       const next = await readSnapshot();
       if (staleDraft && draft.value !== '') {
         replacement = retainStaleDraft();
-      } else if (sameCard(next)) {
+      } else if (sameAttempt(snapshot, next)) {
         updateOpenCard(next);
       } else if (snapshot?.card && draft.value !== '') {
         replacement = retainStaleDraft();
@@ -427,9 +435,10 @@ refresh.addEventListener('click', () => {
 stop.addEventListener('click', () => {
   if (stop.disabled) return;
   paused = true;
-  endStudySession();
+  // Pause automatic reads; never resume a write from a previously confirmed grade.
+  resetStudyContinuation();
   if (snapshot?.card) {
-    pausedDraft = draft.value !== '' ? { path: duePath(), cardId: snapshot.card.id, text: draft.value } : null;
+    pausedDraft = draft.value !== '' ? { path: duePath(), snapshot, text: draft.value } : null;
   }
   clearCard();
   stop.hidden = true;

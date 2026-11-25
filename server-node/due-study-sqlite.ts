@@ -78,6 +78,14 @@ function findLearnAheadCard(db: DatabaseSync, queue: string, deck: Deck, states:
   return early;
 }
 
+function attemptId(db: DatabaseSync, queue: string, cardId: string) {
+  // Queue revisions also change on imports. The preceding receipt changes
+  // only when this card was rated, even if the clock did not advance.
+  const last = db.prepare('SELECT receipt_revision FROM fsrs_reviews WHERE queue = ? AND card_id = ? ORDER BY rowid DESC LIMIT 1')
+    .get(queue, cardId);
+  return last ? String(last.receipt_revision) : 'first';
+}
+
 function currentQueue(db: DatabaseSync | undefined, source: DueSource, deck: Deck, now: Date) {
   const queue = queueKey(source, deck.id);
   const generation = (db?.prepare('SELECT generation FROM fsrs_queues WHERE queue = ?').get(queue)?.generation as number | undefined) ?? 0;
@@ -110,8 +118,10 @@ function currentQueue(db: DatabaseSync | undefined, source: DueSource, deck: Dec
   const early = db && !firstReady && !firstNew && nextDue - nowMs <= learnAheadWindowMs
     ? findLearnAheadCard(db, queue, deck, states, nowMs)
     : undefined;
+  const card = firstReady ?? early ?? null;
   return { queue, generation, states, firstNew, snapshot: {
-    deck_id: deck.id, revision: revisionFor(queue, deck.key, generation), card: firstReady ?? early ?? null,
+    deck_id: deck.id, revision: revisionFor(queue, deck.key, generation), card,
+    attempt_id: card && db ? attemptId(db, queue, card.id) : null,
     due_now: dueNow, new_remaining: newRemaining, next_due_at: nextDue === Infinity ? null : new Date(nextDue).toISOString(),
     ...(early ? { learn_ahead: true as const } : {}),
   } };
