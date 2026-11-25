@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync } from 'node:fs';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer, request as httpRequest } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -12,8 +12,14 @@ import { test } from 'node:test';
 
 const root = new URL('../', import.meta.url);
 
-async function start(data, port = 0, preview) {
-  const server = spawn(process.execPath, ['server-node/main.ts', '--port', String(port),
+async function start(data, port = 0, preview, clock) {
+  const clockScript = 'import { readFileSync } from "node:fs";'
+    + 'const NativeDate = globalThis.Date;'
+    + 'const current = () => Number(readFileSync(' + JSON.stringify(clock) + ', "utf8"));'
+    + 'globalThis.Date = class extends NativeDate { constructor(...args) { super(...(args.length ? args : [current()])); }'
+    + 'static now() {return current();} };';
+  const testClock = clock ? ['--import', 'data:text/javascript;base64,' + Buffer.from(clockScript).toString('base64')] : [];
+  const server = spawn(process.execPath, [...testClock, 'server-node/main.ts', '--port', String(port),
     ...(data ? ['--study-data-dir', data] : [])], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'],
     env: preview ? { ...process.env, FLASH_ME_SERVE_ORIGIN: preview.origin, FLASH_ME_SERVE_LOGIN: preview.login } : process.env });
   const ended = once(server, 'close').catch(() => []);
@@ -401,7 +407,7 @@ test('Due Today imports directly, reveals keyboard-accessible rating guidance, a
     await choose(deck);
     await importState.filter({ hasText: /up to date/i }).waitFor();
     assert.equal(await a.page.getByRole('option', { name: deck.deck, exact: true }).count(), 1);
-    const startNew = a.page.getByRole('button', { name: 'Start one new card', exact: true });
+    const startNew = a.page.getByRole('button', { name: 'Start studying', exact: true });
     await startNew.click();
     await visible(a.page, '#due-question', firstCard.front);
     const b = await profile({ width: 1280, height: 900 });
@@ -425,16 +431,17 @@ test('Due Today imports directly, reveals keyboard-accessible rating guidance, a
     await a.page.getByRole('button', { name: 'Wrong', exact: true }).click();
     assert.equal((await review).status(), 200);
     const customPath = '/api/srs/due?source=custom&deck_id=' + deck.deck_id;
+    await visible(a.page, '#due-question', deck.cards[1].front);
     const waiting = await (await a.context.request.get(origin + customPath)).json();
-    assert.equal(waiting.card, null);
+    assert.equal(waiting.card.id, 'two');
     assert.ok(Date.parse(waiting.next_due_at) > Date.now());
     await b.page.getByRole('button', { name: 'Show answer', exact: true }).click();
     const stale = b.page.waitForResponse(response => new URL(response.url()).pathname === '/api/srs/due/reviews');
     await b.page.getByRole('button', { name: 'Easy', exact: true }).click();
     assert.equal((await stale).status(), 409);
     await b.page.getByRole('button', { name: 'Refresh due cards', exact: true }).click();
-    await b.page.getByRole('button', { name: 'Start one new card', exact: true }).waitFor();
-    assert.equal(await b.page.getByRole('button', { name: 'Show answer', exact: true }).isVisible(), false);
+    await visible(b.page, '#due-question', deck.cards[1].front);
+    assert.equal(await b.page.getByRole('button', { name: 'Show answer', exact: true }).isVisible(), true);
     assert.deepEqual(await (await b.context.request.get(origin + customPath)).json(), waiting);
     console.log('Chrome ' + browser.version() + ' phone/desktop profiles share direct imports, rating and stale handling.');
   } finally {
@@ -481,7 +488,7 @@ test('Due Today renders fenced code with explicit language only and confines lon
     assert.equal(loaded.status(), 200);
     await page.goto(origin + '/due');
     await page.getByLabel('Study deck').selectOption(fixture.deck_id);
-    await page.getByRole('button', { name: 'Start one new card', exact: true }).click();
+    await page.getByRole('button', { name: 'Start studying', exact: true }).click();
     const front = page.locator('#due-question pre code');
     await front.first().waitFor({ state: 'visible', timeout: 1000 });
     assert.equal(await front.count(), 3);
@@ -545,7 +552,7 @@ test('Due Today reconciles a returning tab without discarding an unconfirmed rat
     const a = await profile({ width: 390, height: 844 });
     const b = await profile({ width: 1280, height: 900 });
     const reveal = page => page.getByRole('button', { name: 'Show answer', exact: true });
-    const startOne = page => page.getByRole('button', { name: 'Start one new card', exact: true });
+    const startOne = page => page.getByRole('button', { name: 'Start studying', exact: true });
     const grade = page => page.getByRole('button', { name: 'Easy', exact: true });
     await startOne(b).click();
     await reveal(b).waitFor();
@@ -556,7 +563,6 @@ test('Due Today reconciles a returning tab without discarding an unconfirmed rat
     await visibility(a, 'hidden');
     await reveal(b).click();
     await grade(b).click();
-    await startOne(b).click();
     await reveal(b).waitFor();
     const next = await b.locator('#due-question').innerText();
     assert.notEqual(first, next);
@@ -606,7 +612,8 @@ test('Due Today reconciles a returning tab without discarding an unconfirmed rat
     const response = a.waitForResponse(result => keys(result.url()) === '/api/srs/due/reviews' && result.ok());
     await retry.click();
     assert.equal((await response).status(), 200);
-    await startOne(a).waitFor();
+    await reveal(a).waitFor();
+    assert.notEqual(await a.locator('#due-question').innerText(), next);
     assert.equal(posts.length, 2);
     assert.equal(posts[0], posts[1]);
     const db = new DatabaseSync(join(data, 'custom-study.sqlite3'), { readOnly: true });
@@ -744,7 +751,7 @@ test('private preview lands on Due Today and keeps Cram a separate path', { time
     assert.equal((await page.goto(previewUrl + '/')).status(), 200);
     await page.waitForURL(previewUrl + '/due');
     await page.getByRole('heading', { name: 'Due Today', exact: true }).waitFor();
-    const newCard = page.getByRole('button', { name: 'Start one new card', exact: true });
+    const newCard = page.getByRole('button', { name: 'Start studying', exact: true });
     await newCard.waitFor();
     const choose = page.waitForEvent('filechooser');
     await page.getByRole('button', { name: 'Import deck', exact: true }).click();
@@ -820,7 +827,7 @@ test('Due Today keeps optional typed answers local, visible on reveal and safe o
     await page.goto(origin + '/due');
     await page.getByLabel('Study deck').selectOption(deck.deck_id);
     const draft = page.getByRole('textbox', { name: 'Your answer', exact: true });
-    await page.getByRole('button', { name: 'Start one new card', exact: true }).click();
+    await page.getByRole('button', { name: 'Start studying', exact: true }).click();
     await draft.waitFor({ state: 'visible' });
     const response = '  Synthetic typed answer\n  def example; end';
     await draft.fill(response);
@@ -891,7 +898,7 @@ test('Due Today keeps optional typed answers local, visible on reveal and safe o
       await page.getByRole('button', { name: 'Show answer', exact: true }).click();
     }
     await page.getByRole('button', { name: 'Easy', exact: true }).click();
-    await page.getByRole('button', { name: 'Start one new card', exact: true }).click();
+    await visible(page, '#due-question', deck.cards[1].front);
     await draft.waitFor({ state: 'visible' });
     assert.equal(await draft.inputValue(), '');
     await draft.fill('Keep this while I return');
@@ -982,6 +989,91 @@ test('Due Today refreshes new-card availability when an empty open deck changes'
     await foreground();
     await visible(page, '#due-status', '0 new available');
     assert.equal(await activate.isVisible(), false);
+  } finally {
+    try { await browser?.close(); }
+    finally {
+      await app?.stop();
+      await rm(scratch, { recursive: true, force: true });
+    }
+  }
+});
+
+test('Due Today continues an active session and brings short retries back when actually due', { timeout: 35000 }, async () => {
+  const module = process.env.FLASH_ME_PLAYWRIGHT_MODULE;
+  const executable = process.env.FLASH_ME_CHROME;
+  assert.ok(module && executable, 'Provide Playwright-core and Chrome as described in README.');
+  const { chromium } = await import(pathToFileURL(module).href);
+  const scratch = await mkdtemp(join(tmpdir(), 'flash-me-session-browser-'));
+  let app;
+  let browser;
+  try {
+    const clock = join(scratch, 'clock');
+    let time = Date.parse('2030-01-02T03:00:00Z');
+    await writeFile(clock, String(time));
+    app = await start(join(scratch, 'study'), 0, undefined, clock);
+    const origin = 'http://127.0.0.1:' + app.port;
+    browser = await chromium.launch({ executablePath: executable, headless: true,
+      chromiumSandbox: true, timeout: 10000, args: ['--disable-background-networking'] });
+    const context = await browser.newContext({ serviceWorkers: 'block', viewport: { width: 390, height: 844 } });
+    const posts = [];
+    await context.route('**/*', route => {
+      const url = new URL(route.request().url());
+      if (url.origin !== origin) return route.abort();
+      if (route.request().method() === 'POST') posts.push(url.pathname);
+      return route.continue();
+    });
+    const fixture = { deck: 'Synthetic study session', deck_id: 'qa-continue', cards: [
+      { id: 'one', front: 'First new card in session?', back: 'First reference.' },
+      { id: 'two', front: 'Second new card in session?', back: 'Second reference.' },
+      { id: 'three', front: 'Third new card in session?', back: 'Third reference.' },
+    ] };
+    assert.equal((await context.request.post(origin + '/api/srs/decks', { headers: { origin }, data: fixture })).status(), 200);
+    const path = origin + '/api/srs/due?source=custom&deck_id=' + fixture.deck_id;
+    const queue = async () => (await context.request.get(path)).json();
+    const page = await context.newPage();
+    page.setDefaultTimeout(3500);
+    await page.clock.install({ time: new Date(time) });
+    await page.goto(origin + '/due');
+    await page.getByLabel('Study deck').selectOption(fixture.deck_id);
+    const beginStudy = page.getByRole('button', { name: /Start (studying|one new card)/ });
+    await beginStudy.waitFor();
+    assert.equal((await queue()).card, null);
+    assert.deepEqual(posts, [], 'opening the deck does not introduce cards');
+    await beginStudy.click();
+    const card = n => visible(page, '#due-question', fixture.cards[n].front);
+    const show = page.getByRole('button', { name: 'Show answer', exact: true });
+    async function grade(name) {
+      await show.click();
+      await page.getByRole('button', { name, exact: true }).click();
+    }
+    await card(0);
+    await grade('Wrong');
+    await card(1); // A not-yet-due miss must not displace a new card.
+    assert.equal(await beginStudy.isVisible(), false);
+    time += 60_000;
+    await writeFile(clock, String(time));
+    await page.clock.setSystemTime(new Date(time));
+    await grade('Easy');
+    await card(0); // Once ready, a missed card outranks an unseen card.
+    assert.equal((await queue()).new_remaining, 1);
+    await grade('Easy');
+    await card(2);
+    await grade('Wrong');
+    await visible(page, '#due-status', 'Next review:');
+    const waiting = await queue();
+    assert.equal(waiting.card, null);
+    assert.equal(waiting.new_remaining, 0);
+    assert.equal(Date.parse(waiting.next_due_at), time + 60_000);
+    assert.equal(await show.isVisible(), false);
+    await writeFile(clock, String(time + 59_000));
+    await page.clock.fastForward(59_000);
+    assert.equal((await queue()).card, null);
+    assert.equal(await show.isVisible(), false);
+    await writeFile(clock, String(time + 60_000));
+    await page.clock.fastForward(1500);
+    await card(2); // Foreground timer, no manual reload/start and never an early rating.
+    assert.equal(posts.filter(path => path.endsWith('/start')).length, 3);
+    assert.equal(posts.filter(path => path.endsWith('/reviews')).length, 4);
   } finally {
     try { await browser?.close(); }
     finally {
