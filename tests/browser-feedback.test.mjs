@@ -87,4 +87,27 @@ test('Due Today gets explicit answer feedback with the real browser and HTTP bou
   assert.equal(grades.length, 1);
   assert.equal(grades[0][1].rating, 'easy');
   assert.equal(JSON.stringify(grades).includes('different answer'), false, 'grade never sends optional draft');
+
+  mode = 'ok';
+  const draft = page.getByLabel('Your answer');
+  await draft.fill('Retain this answer while the queue catches up.');
+  const otherDevice = await (await fetch(origin + queuePath)).json();
+  assert.equal((await fetch(origin + '/api/srs/due/reviews?source=bundled', {
+    method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ deck_id: otherDevice.deck_id, card_id: otherDevice.card.id,
+      revision: otherDevice.revision, request_id: 'synthetic-other-device', rating: 'easy' }),
+  })).status, 200);
+  const observedConflict = page.waitForResponse(response =>
+    new URL(response.url()).pathname === '/api/srs/due/feedback' && response.status() === 409);
+  const providerCalls = calls.length;
+  await action.click();
+  await observedConflict;
+  const refresh = page.getByRole('button', { name: 'Refresh due cards', exact: true });
+  await refresh.waitFor();
+  assert.equal(calls.length, providerCalls, 'stale feedback never reaches the provider');
+  assert.equal(await draft.inputValue(), 'Retain this answer while the queue catches up.');
+  assert.equal(await action.isEnabled(), false, 'do not retry the same stale feedback payload');
+  await refresh.click();
+  await page.waitForFunction(() => document.getElementById('due-draft').value === '');
+  assert.equal(calls.length, providerCalls, 'refresh does not send feedback');
 });

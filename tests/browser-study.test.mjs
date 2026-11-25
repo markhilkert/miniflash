@@ -1098,13 +1098,17 @@ test('Due Today continues an active session, offers an early retry, and then wai
     assert.equal(waiting.new_remaining, 0);
     assert.equal(Date.parse(waiting.next_due_at), time + 60_000);
     assert.equal(await show.isVisible(), false);
+    await page.getByRole('button', { name: 'Stop session', exact: true }).click();
+    await page.getByRole('button', { name: 'Resume session', exact: true }).click();
+    await visible(page, '#due-status', 'Next review:');
+    assert.equal(posts.filter(path => path.endsWith('/start')).length, 4, 'Resume does not start a new card');
     await writeFile(clock, String(time + 59_000));
     await page.clock.fastForward(59_000);
     assert.equal((await queue()).card, null);
     assert.equal(await show.isVisible(), false);
     await writeFile(clock, String(time + 60_000));
     await page.clock.fastForward(1500);
-    await card(2); // Foreground timer, no manual reload/start and never an early rating.
+    await card(2); // Resumed foreground timer, no manual reload or extra start.
     assert.equal(posts.filter(path => path.endsWith('/start')).length, 4);
     assert.equal(posts.filter(path => path.endsWith('/reviews')).length, 5);
 
@@ -1124,6 +1128,73 @@ test('Due Today continues an active session, offers an early retry, and then wai
     await page.clock.fastForward(1500);
     await card(2);
     assert.equal(posts.filter(path => path.endsWith('/start')).length, 4);
+  } finally {
+    try { await browser?.close(); }
+    finally {
+      await app?.stop();
+      await rm(scratch, { recursive: true, force: true });
+    }
+  }
+});
+
+test('Due Today never carries an earlier reveal into a same-card retry graded on another device', { timeout: 30000 }, async () => {
+  const module = process.env.FLASH_ME_PLAYWRIGHT_MODULE;
+  const executable = process.env.FLASH_ME_CHROME;
+  assert.ok(module && executable, 'Provide Playwright-core and Chrome as described in README.');
+  const { chromium } = await import(pathToFileURL(module).href);
+  const scratch = await mkdtemp(join(tmpdir(), 'flash-me-attempt-browser-'));
+  let app;
+  let browser;
+  try {
+    const clock = join(scratch, 'clock');
+    await writeFile(clock, String(Date.parse('2030-01-02T03:00:00Z')));
+    app = await start(join(scratch, 'study'), 0, undefined, clock);
+    const origin = 'http://127.0.0.1:' + app.port;
+    browser = await chromium.launch({ executablePath: executable, headless: true,
+      chromiumSandbox: true, args: ['--disable-background-networking'] });
+    const first = await browser.newContext({ serviceWorkers: 'block' });
+    const second = await browser.newContext({ serviceWorkers: 'block' });
+    for (const context of [first, second]) {
+      await context.route('**/*', route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
+    }
+    const deck = { deck: 'Synthetic single-card deck', deck_id: 'qa-single-card', cards: [
+      { id: 'only', front: 'Was there another attempt?', back: 'The latest rating matters.' },
+    ] };
+    assert.equal((await first.request.post(origin + '/api/srs/decks', { headers: { origin }, data: deck })).status(), 200);
+    const path = origin + '/api/srs/due?source=custom&deck_id=' + deck.deck_id;
+    const a = await first.newPage();
+    const b = await second.newPage();
+    const choose = async page => {
+      page.setDefaultTimeout(3500);
+      await page.goto(origin + '/due');
+      await page.getByLabel('Study deck').selectOption(deck.deck_id);
+    };
+    await choose(a);
+    await a.getByRole('button', { name: 'Start studying' }).click();
+    await choose(b);
+    const draft = a.getByLabel('Your answer');
+    await draft.fill('Draft from the earlier attempt.');
+    const show = a.getByRole('button', { name: 'Show answer', exact: true });
+    const easy = a.getByRole('button', { name: 'Easy', exact: true });
+    await show.click();
+    await easy.waitFor();
+    await b.getByRole('button', { name: 'Show answer', exact: true }).click();
+    await b.getByRole('button', { name: 'Wrong', exact: true }).click();
+    await visible(b, '#due-status', 'Retrying a missed card early.');
+    assert.equal((await (await second.request.get(path)).json()).card.id, 'only', 'server offers the same card again');
+    const observed = a.waitForResponse(response => response.url() === path && response.request().method() === 'GET');
+    await a.evaluate(() => {
+      Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await observed;
+    await a.waitForFunction(() => !document.getElementById('due-stop').disabled);
+    assert.equal(await draft.inputValue(), 'Draft from the earlier attempt.');
+    assert.equal(await easy.isEnabled(), false, 'an old reveal cannot grade the replacement attempt');
+    await a.getByRole('button', { name: 'Refresh due cards', exact: true }).click();
+    await show.waitFor();
+    assert.equal(await easy.isVisible(), false, 'a fresh reveal is required');
+    assert.equal(await draft.inputValue(), '');
   } finally {
     try { await browser?.close(); }
     finally {
