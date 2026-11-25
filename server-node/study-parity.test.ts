@@ -457,3 +457,78 @@ test('shared pages have a portable Cram link without weakening private admission
     await rm(scratch, { recursive: true, force: true });
   }
 });
+
+test('Due Today brings back one missed card after new cards without pulling future reviews forward', async () => {
+  const base = await mkdtemp(join(tmpdir(), 'flash-me-learn-ahead-'));
+  const directory = join(base, 'study');
+  const clock = join(base, 'clock-ms');
+  const time = Date.parse('2026-11-25T12:00:00Z');
+  let app: Awaited<ReturnType<typeof start>> | undefined;
+  const deckId = 'synthetic-learn-ahead';
+  const path = '/api/srs/due?source=custom&deck_id=' + deckId;
+  const startPath = path.replace('/due?', '/due/start?');
+  const gradePath = path.replace('/due?', '/due/reviews?');
+  const port = () => app!.port;
+  const post = (route: string, body: object) => send(port(), route, {
+    body: JSON.stringify(body), headers: { origin: 'http://127.0.0.1:' + port(), 'content-type': 'application/json' },
+  });
+  type Snapshot = { revision: string; card: { id: string } | null; due_now: number; next_due_at: string | null; learn_ahead?: true };
+  const due = async () => {
+    const reply = await send(port(), path);
+    assert.equal(reply.code, 200);
+    return reply.body as Snapshot;
+  };
+  const review = (snapshot: Snapshot, card: string, rating: string, request_id: string) =>
+    post(gradePath, { deck_id: deckId, card_id: card, rating, request_id, revision: snapshot.revision });
+
+  try {
+    await writeFile(clock, String(time));
+    app = await start(backends.Node, directory, clock);
+    const cards = ['miss', 'other'].map(id => ({ id, front: 'Synthetic question ' + id, back: 'Synthetic answer ' + id }));
+    assert.equal((await post('/api/srs/decks', { deck_id: deckId, deck: 'Synthetic learn-ahead', cards })).code, 200);
+
+    assert.equal((await post(startPath, { revision: (await due()).revision })).code, 200);
+    const first = await due();
+    assert.equal(first.card?.id, 'miss');
+    assert.equal((await review(first, 'miss', 'wrong', 'first-wrong')).code, 200);
+    const stillNew = await due();
+    assert.equal(stillNew.card, null);
+    assert.equal((await review(stillNew, 'miss', 'easy', 'premature-attempt')).code, 409);
+
+    await writeFile(clock, String(time + 1_000));
+    assert.equal((await post(startPath, { revision: stillNew.revision })).code, 200);
+    const second = await due();
+    assert.equal(second.card?.id, 'other');
+    assert.equal((await review(second, 'other', 'easy', 'graduate-other')).code, 200);
+    const early = await due();
+    assert.equal(early.card?.id, 'miss');
+    assert.equal(early.learn_ahead, true);
+    assert.equal(early.due_now, 0);
+    assert.equal(early.next_due_at, new Date(time + 60_000).toISOString());
+
+    const receipt = await review(early, 'miss', 'wrong', 'early-wrong');
+    assert.equal(receipt.code, 200);
+    assert.deepEqual(await review(early, 'miss', 'wrong', 'early-wrong'), receipt);
+    const waiting = await due();
+    assert.equal(waiting.card, null);
+    assert.equal(waiting.next_due_at, new Date(time + 61_000).toISOString());
+
+    await app.stop();
+    app = await start(backends.Node, directory, clock);
+    assert.deepEqual(await due(), waiting);
+    assert.equal((await review(waiting, 'miss', 'easy', 'bypass-cooldown')).code, 409);
+
+    await writeFile(clock, String(time + 61_000));
+    const naturallyDue = await due();
+    assert.equal(naturallyDue.card?.id, 'miss');
+    assert.equal(naturallyDue.learn_ahead, undefined);
+    assert.equal(naturallyDue.due_now, 1);
+    assert.equal((await review(naturallyDue, 'miss', 'easy', 'graduate-miss')).code, 200);
+    const done = await due();
+    assert.equal(done.card, null);
+    assert.ok(Date.parse(done.next_due_at!) > time + 86_400_000);
+  } finally {
+    await app?.stop();
+    await rm(base, { recursive: true, force: true });
+  }
+});
