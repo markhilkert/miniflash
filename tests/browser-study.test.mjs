@@ -784,3 +784,109 @@ test('private preview lands on Due Today and keeps Cram a separate path', { time
     }
   }
 });
+
+test('Due Today keeps optional typed answers local, visible on reveal and safe on return', { timeout: 35000 }, async () => {
+  const module = process.env.FLASH_ME_PLAYWRIGHT_MODULE;
+  const executable = process.env.FLASH_ME_CHROME;
+  assert.ok(module && executable, 'Provide Playwright-core and Chrome as described in README.');
+  const { chromium } = await import(pathToFileURL(module).href);
+  const scratch = await mkdtemp(join(tmpdir(), 'flash-me-draft-browser-'));
+  let app;
+  let browser;
+  try {
+    app = await start(join(scratch, 'study'));
+    const origin = 'http://127.0.0.1:' + app.port;
+    browser = await chromium.launch({ executablePath: executable, headless: true,
+      chromiumSandbox: true, timeout: 10000, args: ['--disable-background-networking'] });
+    const context = await browser.newContext({ serviceWorkers: 'block', viewport: { width: 390, height: 844 } });
+    const posts = [];
+    const external = [];
+    await context.route('**/*', route => {
+      const request = route.request();
+      const url = new URL(request.url());
+      if (url.origin !== origin) { external.push(url.protocol); return route.abort(); }
+      if (request.method() === 'POST') posts.push({ path: url.pathname, body: request.postData() });
+      return route.continue();
+    });
+    const deck = { deck: 'Synthetic draft deck', deck_id: 'qa-draft', cards: [
+      { id: 'one', front: 'What is the first answer?', back: 'Expected first answer.' },
+      { id: 'two', front: 'What is the second answer?', back: 'Expected second answer.' },
+      { id: 'three', front: 'What is the third answer?', back: 'Expected third answer.' },
+    ] };
+    const install = input => context.request.post(origin + '/api/srs/decks', { headers: { origin }, data: input });
+    assert.equal((await install(deck)).status(), 200);
+    const page = await context.newPage();
+    page.setDefaultTimeout(3500);
+    await page.goto(origin + '/due');
+    await page.getByLabel('Study deck').selectOption(deck.deck_id);
+    const draft = page.getByRole('textbox', { name: 'Your answer', exact: true });
+    await page.getByRole('button', { name: 'Start one new card', exact: true }).click();
+    await draft.waitFor({ state: 'visible' });
+    const response = '  Synthetic typed answer\n  def example; end';
+    await draft.fill(response);
+    await draft.press('Space');
+    await draft.press('Enter');
+    await draft.press('3');
+    const typed = response + ' \n3';
+    assert.equal(await page.locator('#due-answer').isVisible(), false);
+    assert.equal(await draft.inputValue(), typed);
+    await page.getByRole('button', { name: 'Show answer', exact: true }).click();
+    await visible(page, '#due-answer', deck.cards[0].back);
+    assert.equal(await draft.inputValue(), typed);
+    assert.equal(await draft.isVisible(), true);
+    assert.equal(posts.length, 1, 'typing and revealing only should not post feedback or a rating');
+    assert.equal(await page.evaluate(() => Object.values(localStorage).some(value => value.includes('Synthetic typed answer'))), false);
+
+    assert.equal((await install({ ...deck, deck: 'Updated synthetic title' })).status(), 200);
+    async function foreground() {
+      const result = page.waitForResponse(r => new URL(r.url()).pathname === '/api/srs/due' && r.request().method() === 'GET');
+      await page.evaluate(() => {
+        Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      assert.equal((await result).status(), 200);
+      await page.waitForFunction(() => !document.getElementById('due-stop').disabled);
+    }
+    await foreground();
+    assert.equal(await draft.inputValue(), typed);
+    assert.equal(await page.locator('#due-answer').isVisible(), true);
+    await page.getByRole('button', { name: 'Easy', exact: true }).click();
+    await page.getByRole('button', { name: 'Start one new card', exact: true }).click();
+    await draft.waitFor({ state: 'visible' });
+    assert.equal(await draft.inputValue(), '');
+    await draft.fill('Keep this while I return');
+
+    // Another client advances the server queue. Never silently lose a visible draft.
+    const path = origin + '/api/srs/due';
+    const query = '?source=custom&deck_id=' + deck.deck_id;
+    const live = await (await context.request.get(path + query)).json();
+    const otherGrade = await context.request.post(path + '/reviews' + query, { headers: { origin }, data: {
+      deck_id: live.deck_id, card_id: live.card.id, revision: live.revision, request_id: 'qa-other-browser', rating: 'easy',
+    } });
+    assert.equal(otherGrade.status(), 200);
+    const waiting = await (await context.request.get(path + query)).json();
+    assert.equal((await context.request.post(path + '/start' + query, {
+      headers: { origin }, data: { revision: waiting.revision },
+    })).status(), 200);
+    await foreground();
+    await visible(page, '#due-status', 'Refresh due cards');
+    assert.equal(await draft.inputValue(), 'Keep this while I return');
+    assert.equal(await page.getByRole('button', { name: 'Show answer', exact: true }).isEnabled(), false);
+    await page.getByRole('button', { name: 'Refresh due cards', exact: true }).click();
+    await visible(page, '#due-question', deck.cards[2].front);
+    assert.equal(await draft.inputValue(), '');
+    assert.equal(await page.evaluate(() => document.activeElement.id !== 'due-draft'), true, 'mobile must not focus the editor automatically');
+    await page.getByRole('button', { name: 'Show answer', exact: true }).click();
+    await visible(page, '#due-answer', deck.cards[2].back);
+    assert.deepEqual(Object.keys(JSON.parse(posts.find(post => post.path === '/api/srs/due/reviews').body)).sort(),
+      ['card_id', 'deck_id', 'rating', 'request_id', 'revision']);
+    assert.equal(posts.some(post => post.body.includes('Synthetic typed answer') || post.body.includes('Keep this while I return')), false);
+    assert.deepEqual(external, []);
+  } finally {
+    try { await browser?.close(); }
+    finally {
+      await app?.stop();
+      await rm(scratch, { recursive: true, force: true });
+    }
+  }
+});
