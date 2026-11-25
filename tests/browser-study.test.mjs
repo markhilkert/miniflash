@@ -838,18 +838,42 @@ test('Due Today keeps optional typed answers local, visible on reveal and safe o
     assert.equal(await page.evaluate(() => Object.values(localStorage).some(value => value.includes('Synthetic typed answer'))), false);
 
     assert.equal((await install({ ...deck, deck: 'Updated synthetic title' })).status(), 200);
-    async function foreground() {
+    let failDueRead = false;
+    await page.route('**/api/srs/due?*', route => failDueRead ?
+      route.fulfill({ status: 503, json: { error: 'Synthetic read failure' } }) : route.continue());
+    async function foreground(expected = 200) {
       const result = page.waitForResponse(r => new URL(r.url()).pathname === '/api/srs/due' && r.request().method() === 'GET');
       await page.evaluate(() => {
         Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
         document.dispatchEvent(new Event('visibilitychange'));
       });
-      assert.equal((await result).status(), 200);
+      assert.equal((await result).status(), expected);
       await page.waitForFunction(() => !document.getElementById('due-stop').disabled);
     }
     await foreground();
     assert.equal(await draft.inputValue(), typed);
     assert.equal(await page.locator('#due-answer').isVisible(), true);
+    failDueRead = true;
+    await foreground(503);
+    await page.getByRole('button', { name: 'Refresh due cards', exact: true }).click();
+    await page.waitForFunction(() => !document.getElementById('due-stop').disabled);
+    assert.equal(await draft.inputValue(), typed, 'failed explicit refresh leaves the draft in place');
+    assert.equal(await page.locator('#due-answer').isVisible(), true);
+    failDueRead = false;
+    await page.getByRole('button', { name: 'Refresh due cards', exact: true }).click();
+    await page.waitForFunction(() => !document.getElementById('due-stop').disabled);
+    assert.equal(await draft.inputValue(), typed, 'successful same-card refresh leaves the draft in place');
+    await page.getByRole('button', { name: 'Stop session', exact: true }).click();
+    failDueRead = true;
+    await page.getByRole('button', { name: 'Resume session', exact: true }).click();
+    await page.getByRole('button', { name: 'Refresh due cards', exact: true }).waitFor();
+    failDueRead = false;
+    await page.getByRole('button', { name: 'Refresh due cards', exact: true }).click();
+    await draft.waitFor({ state: 'visible' });
+    assert.equal(await draft.inputValue(), typed, 'draft survives a failed Resume and a successful retry');
+    if (!(await page.locator('#due-answer').isVisible())) {
+      await page.getByRole('button', { name: 'Show answer', exact: true }).click();
+    }
     await page.getByRole('button', { name: 'Easy', exact: true }).click();
     await page.getByRole('button', { name: 'Start one new card', exact: true }).click();
     await draft.waitFor({ state: 'visible' });
@@ -868,10 +892,16 @@ test('Due Today keeps optional typed answers local, visible on reveal and safe o
     assert.equal((await context.request.post(path + '/start' + query, {
       headers: { origin }, data: { revision: waiting.revision },
     })).status(), 200);
+    await page.getByRole('button', { name: 'Show answer', exact: true }).click();
+    const conflicted = page.waitForResponse(r => new URL(r.url()).pathname.endsWith('/reviews'));
+    await page.getByRole('button', { name: 'Easy', exact: true }).click();
+    assert.equal((await conflicted).status(), 409);
+    await visible(page, '#due-status', 'Refresh due cards');
+    assert.equal(await draft.inputValue(), 'Keep this while I return');
     await foreground();
     await visible(page, '#due-status', 'Refresh due cards');
     assert.equal(await draft.inputValue(), 'Keep this while I return');
-    assert.equal(await page.getByRole('button', { name: 'Show answer', exact: true }).isEnabled(), false);
+    assert.equal(await page.locator('#due-reveal').isEnabled(), false);
     await page.getByRole('button', { name: 'Refresh due cards', exact: true }).click();
     await visible(page, '#due-question', deck.cards[2].front);
     assert.equal(await draft.inputValue(), '');
