@@ -853,6 +853,22 @@ test('Due Today keeps optional typed answers local, visible on reveal and safe o
     await foreground();
     assert.equal(await draft.inputValue(), typed);
     assert.equal(await page.locator('#due-answer').isVisible(), true);
+    async function reimportSelected(label) {
+      const opening = page.waitForEvent('filechooser');
+      await page.getByRole('button', { name: 'Import deck', exact: true }).click();
+      await (await opening).setFiles({ name: 'synthetic-draft.json', mimeType: 'application/json',
+        buffer: Buffer.from(JSON.stringify({ ...deck, deck: label })) });
+      await visible(page, '#due-import-status', 'Server deck saved.');
+      await page.waitForFunction(() => !document.getElementById('due-stop').disabled);
+    }
+    await reimportSelected('Another synthetic title');
+    assert.equal(await draft.inputValue(), typed, 'same-deck file import keeps the current draft');
+    failDueRead = true;
+    await reimportSelected('Synthetic title during a failed read');
+    assert.equal(await draft.inputValue(), typed, 'same-deck import with a failed read keeps the current draft');
+    assert.equal(await page.locator('#due-answer').isVisible(), true);
+    failDueRead = false;
+    await foreground();
     failDueRead = true;
     await foreground(503);
     await page.getByRole('button', { name: 'Refresh due cards', exact: true }).click();
@@ -912,6 +928,60 @@ test('Due Today keeps optional typed answers local, visible on reveal and safe o
       ['card_id', 'deck_id', 'rating', 'request_id', 'revision']);
     assert.equal(posts.some(post => post.body.includes('Synthetic typed answer') || post.body.includes('Keep this while I return')), false);
     assert.deepEqual(external, []);
+  } finally {
+    try { await browser?.close(); }
+    finally {
+      await app?.stop();
+      await rm(scratch, { recursive: true, force: true });
+    }
+  }
+});
+
+test('Due Today refreshes new-card availability when an empty open deck changes', { timeout: 30000 }, async () => {
+  const module = process.env.FLASH_ME_PLAYWRIGHT_MODULE;
+  const executable = process.env.FLASH_ME_CHROME;
+  assert.ok(module && executable);
+  const { chromium } = await import(pathToFileURL(module).href);
+  const scratch = await mkdtemp(join(tmpdir(), 'flash-me-empty-draft-browser-'));
+  let app;
+  let browser;
+  try {
+    app = await start(join(scratch, 'study'));
+    const origin = 'http://127.0.0.1:' + app.port;
+    browser = await chromium.launch({ executablePath: executable, headless: true,
+      chromiumSandbox: true, timeout: 10000, args: ['--disable-background-networking'] });
+    const context = await browser.newContext();
+    await context.route('**/*', route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
+    const card = { id: 'one', front: 'Synthetic unavailable question', back: 'Synthetic answer' };
+    const deck = { deck: 'Synthetic availability', deck_id: 'qa-availability', cards: [{ ...card, archived: true }] };
+    const update = async archived => {
+      const reply = await context.request.post(origin + '/api/srs/decks', {
+        headers: { origin }, data: { ...deck, cards: [{ ...card, archived }] },
+      });
+      assert.equal(reply.status(), 200);
+    };
+    await update(true);
+    const page = await context.newPage();
+    page.setDefaultTimeout(3500);
+    await page.goto(origin + '/due');
+    await page.getByLabel('Study deck').selectOption(deck.deck_id);
+    await visible(page, '#due-status', '0 new available');
+    const activate = page.getByRole('button', { name: /Start (studying|one new card)/ });
+    assert.equal(await activate.isVisible(), false);
+    async function foreground() {
+      await page.evaluate(() => {
+        Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+    }
+    await update(false);
+    await foreground();
+    await visible(page, '#due-status', '1 new available');
+    assert.equal(await activate.isVisible(), true);
+    await update(true);
+    await foreground();
+    await visible(page, '#due-status', '0 new available');
+    assert.equal(await activate.isVisible(), false);
   } finally {
     try { await browser?.close(); }
     finally {
