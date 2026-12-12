@@ -16,11 +16,28 @@ export function customDeckRow(db: DatabaseSync, id: string) {
   return db.prepare('SELECT revision, body FROM custom_decks WHERE deck_id = ?').get(id) as DeckRow | undefined;
 }
 
-function isTutorialDeck(db: DatabaseSync, id: string) {
-  if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'tutorial_companion_unlocks'").get()) {
-    return false;
+export function tableExists(db: DatabaseSync | undefined, name: string) {
+  return !!db?.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?").get(name);
+}
+
+export function isTutorialDeck(db: DatabaseSync | undefined, id: string) {
+  return tableExists(db, 'tutorial_companion_unlocks') &&
+    !!db!.prepare('SELECT 1 FROM tutorial_companion_unlocks WHERE deck_id = ?').get(id);
+}
+
+export function saveCustomDeck(db: DatabaseSync, incoming: Parameters<typeof mergeCustomDeck>[1]) {
+  if (isTutorialDeck(db, incoming.id)) throw new StudyConflict('Tutorial decks are managed by their course catalog.');
+  const row = customDeckRow(db, incoming.id);
+  const before = row ? JSON.parse(row.body) as CustomDeck : undefined;
+  const { deck, stored, changed } = mergeCustomDeck(before, incoming);
+  if (!row) {
+    db.prepare('INSERT INTO custom_decks (deck_id, title_json, revision, body) VALUES (?, ?, 0, ?)')
+      .run(deck.deck_id, JSON.stringify(deck.deck), stored);
+  } else if (changed) {
+    db.prepare('UPDATE custom_decks SET title_json = ?, revision = revision + 1, body = ? WHERE deck_id = ?')
+      .run(JSON.stringify(deck.deck), stored, deck.deck_id);
   }
-  return !!db.prepare('SELECT 1 FROM tutorial_companion_unlocks WHERE deck_id = ?').get(id);
+  return { deck_id: deck.deck_id, deck: deck.deck, changed };
 }
 
 function firstUnreviewed(db: DatabaseSync, deck: CustomDeck) {
@@ -76,20 +93,7 @@ export function customStudyRepository(directory: string) {
           ...(isTutorialDeck(db, row.deck_id as string) ? { tutorial: true } : {}) }))) ?? [];
     },
     import(incoming: Parameters<typeof mergeCustomDeck>[1]) {
-      return transact(true, db => {
-        if (isTutorialDeck(db, incoming.id)) throw new StudyConflict('Tutorial decks are managed by their course catalog.');
-        const row = customDeckRow(db, incoming.id);
-        const before = row ? JSON.parse(row.body) as CustomDeck : undefined;
-        const { deck, stored, changed } = mergeCustomDeck(before, incoming);
-        if (!row) {
-          db.prepare('INSERT INTO custom_decks (deck_id, title_json, revision, body) VALUES (?, ?, 0, ?)')
-            .run(deck.deck_id, JSON.stringify(deck.deck), stored);
-        } else if (changed) {
-          db.prepare('UPDATE custom_decks SET title_json = ?, revision = revision + 1, body = ? WHERE deck_id = ?')
-            .run(JSON.stringify(deck.deck), stored, deck.deck_id);
-        }
-        return { deck_id: deck.deck_id, deck: deck.deck, changed };
-      });
+      return transact(true, db => saveCustomDeck(db, incoming));
     },
     next(id: string) {
       return transact(false, db => {

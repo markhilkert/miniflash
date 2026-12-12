@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { customDeckInput } from './custom-study-deck.ts';
 import { customStudyRepository } from './custom-study-sqlite.ts';
 import { dueStudyRepository } from './due-study-sqlite.ts';
+import { revisionRepository } from './due-revisions.ts';
 import { loadBundledDeck, nextCard, recordReview } from './study-queue.ts';
 import { sqliteReviewRepository } from './study-sqlite.ts';
 
@@ -59,6 +60,13 @@ test('a live backup restores new WAL ratings, corrections, predictions and the s
     const receipt = due.review(source, request);
     const correction = { ...request, revision: receipt.revision, rating: 'wrong' } as const;
     const corrected = due.correct(source, correction);
+    const revisions = revisionRepository(study, clock);
+    const retry = due.next(source)!;
+    assert.ok('edit_revision' in retry);
+    revisions.change(source, { deck_id: deck.deck_id, card_id: card.id, revision: retry.edit_revision, action: 'flag' });
+    revisions.change(source, { ...revisions.list(source)[0], action: 'note', note: 'Explain the addition.' });
+    const flags = revisions.list(source);
+    assert.equal(flags.length, 1);
     const before = due.next(source);
     const stats = due.stats(source);
     assert.equal(stats?.comparison.reviews, 1);
@@ -76,6 +84,7 @@ test('a live backup restores new WAL ratings, corrections, predictions and the s
     assert.deepEqual(await readdir(restored).then(names => names.sort()), [database, 'study.sqlite3']);
     assert.deepEqual(nextCard(sqliteReviewRepository(restored), sample), nextCard(legacy, sample));
     const recovered = dueStudyRepository(restored, clock);
+    assert.deepEqual(revisionRepository(restored, clock).list(source), flags);
     assert.deepEqual(recovered.next(source), before);
     assert.deepEqual(recovered.stats(source), stats);
     assert.deepEqual(recovered.review(source, request), receipt);

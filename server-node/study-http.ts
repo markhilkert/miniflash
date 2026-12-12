@@ -18,13 +18,19 @@ export function readReviewBody(body: Buffer, revisionKind: 'integer' | 'opaque' 
   const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(body);
   const parsed: unknown = JSON.parse(text);
   const keys = new Set<string>();
-  for (const match of text.matchAll(/"(?:[^"\\]|\\.)*"\s*:?/g)) {
-    const token = match[0];
-    if (!token.endsWith(':')) continue;
-    const key = JSON.parse(token.slice(0, -1)) as string;
+  // Large replacement cards can contain megabytes of inline media. A
+  // repeating regex over a whole string can exhaust V8's backtracking stack.
+  for (let index = 0; index < text.length; index++) {
+    if (text[index] !== '"') continue;
+    const start = index++;
+    while (index < text.length && text[index] !== '"') index += text[index] === '\\' ? 2 : 1;
+    let next = index + 1;
+    while (/\s/.test(text[next] ?? '')) next++;
+    if (text[next] !== ':') continue;
+    const key = JSON.parse(text.slice(start, index + 1)) as string;
     if (keys.has(key)) throw new Error('Duplicate JSON key.');
     keys.add(key);
-    if (revisionKind === 'integer' && key === 'revision' && !/^-?\d+\s*[,}]/.test(text.slice(match.index + token.length).trimStart())) {
+    if (revisionKind === 'integer' && key === 'revision' && !/^-?\d+\s*[,}]/.test(text.slice(next + 1).trimStart())) {
       throw new Error('Revision must be a JSON integer.');
     }
   }

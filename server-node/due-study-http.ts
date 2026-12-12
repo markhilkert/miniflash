@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import { stableReference } from './custom-study-deck.ts';
+import { maxDeckBytes, stableReference } from './custom-study-deck.ts';
+import { revisionChange, revisionReference, revisionRepository } from './due-revisions.ts';
 import { grades } from './due-study-scheduler.ts';
 import type { DueRating } from './due-study-scheduler.ts';
 import { dueStudyRepository } from './due-study-sqlite.ts';
@@ -16,6 +17,8 @@ const startPath = duePath + '/start';
 const reviewPath = duePath + '/reviews';
 const correctionPath = duePath + '/corrections';
 const feedbackPath = duePath + '/feedback';
+const revisionsPath = duePath + '/revisions';
+const replacePath = revisionsPath + '/replace';
 
 function fail(reply: FastifyReply, status: number, error: string) {
   return reply.code(status).send({ error });
@@ -46,6 +49,7 @@ export function registerDueStudyRoutes(
   { answerFeedback, tutorialOrigin }: { answerFeedback?: DueAnswerFeedback; tutorialOrigin?: string } = {},
 ) {
   const repository = dueStudyRepository(directory, clock, tutorialOrigin);
+  const revisions = revisionRepository(directory, clock);
   app.register(async scope => {
     scope.addHook('onRequest', async (request, reply) => {
       reply.header('Cache-Control', 'no-store').header('X-Content-Type-Options', 'nosniff');
@@ -63,14 +67,15 @@ export function registerDueStudyRoutes(
         return fail(reply, 415, 'Use application/json.');
       }
       const [length] = headers['content-length'] ?? [];
+      const limit = request.routeOptions.url === replacePath ? maxDeckBytes : maxReviewBytes;
       if (headers['transfer-encoding'] || headers['content-length']?.length !== 1 ||
-          !/^\d{1,5}$/.test(length) || Number(length) < 1 || Number(length) > maxReviewBytes) {
+          !/^\d{1,8}$/.test(length) || Number(length) < 1 || Number(length) > limit) {
         return fail(reply, 413, 'Invalid request length.');
       }
     });
 
     scope.removeContentTypeParser('application/json');
-    scope.addContentTypeParser('application/json', { parseAs: 'buffer', bodyLimit: maxReviewBytes }, (_request, body, done) => {
+    scope.addContentTypeParser('application/json', { parseAs: 'buffer' }, (_request, body, done) => {
       try {
         if (!Buffer.isBuffer(body)) throw new Error();
         done(null, readReviewBody(body, 'opaque'));
@@ -109,6 +114,31 @@ export function registerDueStudyRoutes(
       if (source.kind !== 'all') return fail(reply, 400, 'Choose All due to browse saved decks.');
       return { decks: repository.library() };
     }));
+
+    scope.get(revisionsPath, async (request, reply) => withQueue(request, reply, source =>
+      ({ cards: revisions.list(source) })));
+    scope.get(revisionsPath + '/count', async (request, reply) => withQueue(request, reply, source =>
+      ({ count: revisions.count(source) })));
+    scope.get(revisionsPath + '/archived', async (request, reply) => withQueue(request, reply, source =>
+      ({ cards: revisions.list(source, true) })));
+
+    // Keep card IDs and private content out of URLs. Only an opened item needs its full text.
+    scope.post(revisionsPath + '/card', { bodyLimit: maxReviewBytes }, async (request, reply) =>
+      withQueue(request, reply, source => {
+        const ref = revisionReference(request.body);
+        if (!ref || !record(request.body) || Object.keys(request.body).length !== 3) return fail(reply, 400, 'Invalid card reference.');
+        return revisions.inspect(source, ref);
+      }));
+
+    function changeCard(request: FastifyRequest, reply: FastifyReply) {
+      return withQueue(request, reply, source => {
+        const input = revisionChange(request.body, request.routeOptions.url === replacePath);
+        if (!input) return fail(reply, 400, 'Invalid card revision.');
+        return revisions.change(source, input);
+      });
+    }
+    scope.post(revisionsPath, { bodyLimit: maxReviewBytes }, changeCard);
+    scope.post(replacePath, { bodyLimit: maxDeckBytes }, changeCard);
 
     if (answerFeedback) scope.post(feedbackPath, { bodyLimit: maxReviewBytes }, async (request, reply) =>
       withQueue(request, reply, async source => {

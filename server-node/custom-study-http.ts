@@ -1,5 +1,5 @@
 import type { FastifyInstance, FastifyReply } from 'fastify';
-import { customDeckInput, stableReference } from './custom-study-deck.ts';
+import { customDeckInput, maxDeckBytes, stableReference } from './custom-study-deck.ts';
 import { customStudyRepository } from './custom-study-sqlite.ts';
 import { admittedOrigin } from './local-http.ts';
 import { maxReviewBytes, readReviewBody } from './study-http.ts';
@@ -9,7 +9,6 @@ import { parseNativeDeckJson } from './web-deck.ts';
 const decksPath = '/api/srs/decks';
 const nextPath = '/api/srs/custom/next';
 const reviewPath = '/api/srs/custom/reviews';
-const maxDeckBytes = 20 * 1024 * 1024;
 
 function fail(reply: FastifyReply, status: number, error: string) {
   return reply.code(status).send({ error });

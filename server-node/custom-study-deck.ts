@@ -2,6 +2,8 @@ import { isDeepStrictEqual } from 'node:util';
 import { StudyConflict } from './study-queue.ts';
 import { normalizeNativeDeck, record } from './web-deck.ts';
 
+export const maxDeckBytes = 20 * 1024 * 1024;
+
 type Card = Record<string, unknown> & { id: string };
 export type CustomDeck = Record<string, unknown> & { deck_id: string; deck: string; cards: Card[] };
 type IncomingDeck = { metadata: Record<string, unknown>; id: string; cards: Card[] };
