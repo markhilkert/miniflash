@@ -46,7 +46,7 @@ export function registerStudyRoutes(app: FastifyInstance, directory: string) {
       const expectedOrigin = admittedOrigin(request);
       const headers = request.raw.headersDistinct;
       if (!expectedOrigin || (review && (headers.origin?.length !== 1 || headers.origin[0] !== expectedOrigin))) {
-        return fail(reply, 403, 'Use the current local Flash Me origin.');
+        return fail(reply, 403, 'Use the current local MiniFlash origin.');
       }
       if (!review) return;
       const [media] = headers['content-type'] ?? [];

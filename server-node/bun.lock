@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "flash-me-server",
+      "name": "miniflash-server",
       "dependencies": {
         "csv-parse": "7.0.3",
         "fastify": "5.12.8",

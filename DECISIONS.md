@@ -13,6 +13,6 @@ Store the opt-in separately from study state so snapshot imports cannot enable i
 
 Require a matching loopback Host and Origin, JSON content, and bounded input. Check the Codex CLI’s required flags and effective feature settings, then verify ChatGPT login before sending card text. Use the selected model `gpt-6-luna` with ephemeral execution in a temporary directory, a read-only sandbox, an approval policy of `never`, and feature restrictions. Validate the grade and render the explanation as plain text.
 
-The CLI can retain managed tool access, and the read-only sandbox can allow reads outside its working directory. The request reaches OpenAI over the network. Flash Me makes at most one submission per presentation. The CLI transport can retry or reconnect within the shared 30-second deadline.
+The CLI can retain managed tool access, and the read-only sandbox can allow reads outside its working directory. The request reaches OpenAI over the network. MiniFlash makes at most one submission per presentation. The CLI transport can retry or reconnect within the shared 30-second deadline.
 
 The server handles one check at a time. Each text field is limited to 4 KiB in UTF-8, and captured grade output is limited to 4 KiB. The browser stops waiting after 40 seconds.

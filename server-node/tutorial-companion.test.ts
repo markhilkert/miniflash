@@ -41,7 +41,7 @@ async function start(t: TestContext, enabled = true, catalog?: SyntheticCatalog 
   const port = await new Promise<number>((resolve, reject) => {
     let stdout = '';
     let stderr = '';
-    const timeout = setTimeout(() => reject(new Error('Flash Me startup timed out')), 5000);
+    const timeout = setTimeout(() => reject(new Error('MiniFlash startup timed out')), 5000);
     child.stdout.on('data', (chunk: Buffer) => {
       stdout += chunk.toString();
       const match = /http:\/\/localhost:(\d+)/.exec(stdout);
@@ -67,7 +67,7 @@ async function start(t: TestContext, enabled = true, catalog?: SyntheticCatalog 
           catch (error) { reject(error); }
         });
       });
-      outgoing.on('timeout', () => outgoing.destroy(new Error('Flash Me request timed out')));
+      outgoing.on('timeout', () => outgoing.destroy(new Error('MiniFlash request timed out')));
       outgoing.on('error', reject);
       outgoing.end(body);
     });

@@ -212,7 +212,7 @@ function app(saved = null, failStorage = false, lunaPreference = null, renderTex
     await pending;
     show();
     assert.equal(advisory.run('bodyReads'),0);
-    assert.match(status(),/HTTP 404.*grading route.*not found.*restart python3 server\.py.*updated flash_me checkout.*address and port/i);
+    assert.match(status(),/HTTP 404.*grading route.*not found.*restart python3 server\.py.*updated MiniFlash checkout.*address and port/i);
     assert.equal(advisory.run('draft.value'),'typed');
     assert.equal(advisory.stored(),before404);
     assert.equal(advisory.run("$('medium').hidden"),false);

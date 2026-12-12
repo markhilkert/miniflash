@@ -52,7 +52,7 @@ export function registerWebRoutes(app: FastifyInstance, { studyEnabled, privateP
       const headers = request.raw.headersDistinct;
       const importing = request.method === 'POST';
       if (!expectedOrigin || (importing && (headers.origin?.length !== 1 || headers.origin[0] !== expectedOrigin))) {
-        return fail(reply, 403, 'Use the current local Flash Me origin.');
+        return fail(reply, 403, 'Use the current local MiniFlash origin.');
       }
       if (!importing) return;
       if (request.raw.url !== importPath) return fail(reply, 404, 'Not found.');

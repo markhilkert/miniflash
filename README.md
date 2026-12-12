@@ -1,16 +1,32 @@
-# Flash Me
+# MiniFlash
 
-Flash Me is a local flashcard app for cram practice. Choose a deck, recall an answer, reveal the reference, and rate your recall. Ratings affect when cards return during the session. The app has no due dates or time-based scheduling.
+MiniFlash is a local flashcard app with spaced-repetition reviews and session-based Cram. **Due Today** on the TypeScript Node server is the recommended place to start; Cram remains available for shorter practice sessions.
 
-## Run locally
+## Start with Due Today
 
-Run `python3 server.py` with Python 3.9 or newer, then open `http://localhost:8765` and choose **Load Ruby example**. The example contains synthetic study cards. The server listens on loopback. Use `python3 server.py --port 8766` to select another port.
+Install the versions pinned in `mise.toml`, install the locked Node server dependencies, and start MiniFlash with a SQLite data directory outside the checkout:
+
+```sh
+mise install
+cd server-node
+mise exec -- bun install --frozen-lockfile --ignore-scripts
+cd ..
+mise exec -- node server-node/main.ts --port 8765 --study-data-dir /path/outside/checkout
+```
+
+Open `http://localhost:8765/due` for scheduled reviews. The Cram page remains available at the root URL and `/cram`; Server study is at `/study`. The TypeScript server listens on loopback. Keep its data directory outside the checkout and served `static/` files.
+
+Existing data and private preview setup remain compatible: MiniFlash keeps the `flash-me-v1` browser key, the `flash-me-backup-v1` backup format, and existing `FLASH_ME_*` configuration names.
+
+## Python fallback
+
+`python3 server.py` remains available with Python 3.9 or newer. It opens Cram at `http://localhost:8765`; choose **Load Ruby example** for the bundled synthetic deck. The Python server retains its documented import flow and one-pass local persistence API. Use the TypeScript Node server above for scheduled Due Today reviews. Pass `--port 8766` to choose another port.
 
 The standard library supports JSON, text, and legacy Anki packages. Modern Anki packages compressed with Zstandard require Python 3.14 or the optional `zstandard` package. Browser assets are bundled with their notices in `static/vendor/`.
 
 For local testing of server-side persistence, run `python3 server.py --study-data-dir /path/outside/checkout`. This enables a local one-pass persistence API for the bundled synthetic deck, not a scheduling engine. `GET /api/srs/next` returns the current card and revision, with a null card once the queue is exhausted. It requires the local loopback Host but does not require an Origin header. `POST /api/srs/reviews` accepts `deck_id`, `card_id`, `rating`, `request_id`, and `revision` as JSON from the same loopback origin. A successful review returns the new revision; reusing the original request ID and fields returns the same receipt even after the queue advances. The queue advances in deck order. Time-based eligibility is reserved for a future scheduler.
 
-### Experimental Node server
+### Node server details
 
 The Node server serves the same local browser UI and bundled synthetic deck. It supports native JSON decks and plain-text, TSV, and CSV imports, including Anki's plain-text exports. Snapshot backups are still handled entirely in the browser. Use Python for binary Anki packages (`.apkg`/`.colpkg`), optional Luna feedback, or JSON containing fractional, exponent-form, or out-of-range numbers. Write IDs as strings for large identifiers; Node numeric values must be integers within ±9,007,199,254,740,991. The Node server is loopback-only.
 
@@ -26,18 +42,7 @@ Due Today starts with fresh scheduling memory. Existing one-pass ratings remain 
 
 The scheduler uses `ts-fsrs` 6.0.0 with the FSRS-7 model and its preset weights, 90% target retention, fixed 1-minute/10-minute learning steps, a 10-minute relearning step, and interval fuzzing and model override of these steps initially off. Each stored scheduling state records the policy version. Changing that version requires an explicit schedule migration; the server will not silently reinterpret older FSRS memory. **Wrong / Hard / Medium / Easy** map to FSRS **Again / Hard / Good / Easy**. Readiness is compared as UTC instants, with review times presented in the browser's local time.
 
-After selecting the Node and Bun versions pinned in `mise.toml`, install the locked dependencies from `server-node/`:
-
-```sh
-mise install
-cd server-node
-mise exec -- bun install --frozen-lockfile --ignore-scripts
-mise exec -- bun run typecheck
-cd ..
-mise exec -- node server-node/main.ts --port 8766 --study-data-dir /path/outside/checkout
-```
-
-Open `http://localhost:8766` for the Node UI. The parity tests run real Python and Node servers on ephemeral loopback ports. They compare the browser assets, bundled deck and synthetic import responses, and independently verify both servers' SQLite study restart behavior. To run the tests on their own from the repository root: `mise exec -- node --test server-node/study-parity.test.ts`.
+After installing dependencies as shown in **Start with Due Today**, run `mise exec -- bun run typecheck` from `server-node/` to check the TypeScript server. The parity tests run real Python and Node servers on ephemeral loopback ports. They compare the browser assets, bundled deck and synthetic import responses, and independently verify both servers' SQLite study restart behavior. To run the tests on their own from the repository root: `mise exec -- node --test server-node/study-parity.test.ts`.
 
 ## Study and edit cards
 
@@ -102,8 +107,8 @@ The built-in **Pagecraft: row bytes** companion pilot remains available when
 `FLASH_ME_TUTORIAL_ORIGIN` is set by itself. It adds the pilot deck after its
 supported row codec exercise completes. Pilot cards link to
 `<tutorial-origin>/pagecraft-row-codec/#row-format/codec-exercise`, including
-decks unlocked by earlier Flash Me versions. General course delivery requires both
-`FLASH_ME_TUTORIAL_ORIGIN` and `FLASH_ME_TUTORIAL_CATALOG_DIR` in the Flash Me
+decks unlocked by earlier MiniFlash versions. General course delivery requires both
+`FLASH_ME_TUTORIAL_ORIGIN` and `FLASH_ME_TUTORIAL_CATALOG_DIR` in the MiniFlash
 process, alongside a separate study data directory.
 
 Set `FLASH_ME_TUTORIAL_ORIGIN` to the exact tutorial web origin, including its
@@ -129,7 +134,7 @@ there. Each file is limited to 1 MiB and uses this strict schema:
 }
 ```
 
-Only the requested catalog file is read when a completion arrives. Flash Me
+Only the requested catalog file is read when a completion arrives. MiniFlash
 does not serve the catalog as a public asset. The browser sends only
 `course_id` and `section_id`. The server checks the configured origin and
 identity, finds the exact catalog section, and delivers its cards. Catalog

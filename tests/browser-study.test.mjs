@@ -765,7 +765,7 @@ test('private preview lands on Due Today and keeps Cram a separate path', { time
     await page.getByRole('link', { name: 'Back to Cram', exact: true }).click();
     await page.waitForURL(previewUrl + '/index.html');
     await page.getByRole('button', { name: '+ Import', exact: true }).waitFor();
-    await page.getByRole('link', { name: /flash me/i }).click();
+    await page.getByRole('link', { name: /miniflash/i }).click();
     await page.waitForURL(previewUrl + '/due');
     await page.goto(previewUrl + '/due');
     await page.getByRole('heading', { name: 'Due Today', exact: true }).waitFor();

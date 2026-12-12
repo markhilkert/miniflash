@@ -1,4 +1,4 @@
-# Flash Me JSON deck format
+# MiniFlash JSON deck format
 
 ## Create a deck
 

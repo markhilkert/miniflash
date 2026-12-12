@@ -116,7 +116,7 @@ export function parseTutorialCatalogDirectory(value: string | undefined) {
   const configured = resolve(value);
   const directory = realpathSync(configured);
   if (!lstatSync(directory).isDirectory() || isInside(directory, applicationRoot) || isInside(directory, staticRoot)) {
-    throw new Error('Choose a trusted tutorial catalog directory outside the Flash Me checkout and static files.');
+    throw new Error('Choose a trusted tutorial catalog directory outside the MiniFlash checkout and static files.');
   }
   return directory;
 }

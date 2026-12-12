@@ -80,7 +80,7 @@ async function checkAnswer(card) {
       body: JSON.stringify(fields)
     });
     if (response.status === 404) {
-      throw Error('HTTP 404: Grading route /api/check-answer not found on this server. Restart python3 server.py from the updated flash_me checkout and confirm the browser address and port match the server.');
+      throw Error('HTTP 404: Grading route /api/check-answer not found on this server. Restart python3 server.py from the updated MiniFlash checkout and confirm the browser address and port match the server.');
     }
     const result = await response.json().catch(() => { throw Error('Luna returned invalid JSON.'); });
     if (check !== currentCheck) return;
@@ -333,7 +333,7 @@ $('edit-form').onsubmit = e => {
     message(reset ? 'Card saved. Its previous ratings were reset because the content changed.' : 'Card saved. Export a backup to keep your changes.');
   } catch (error) { message(error.message); }
 };
-$('backup').onclick = () => { const url = URL.createObjectURL(new Blob([JSON.stringify(Handoff.makeBackup(state), null, 2)], {type:'application/json'})); const a = document.createElement('a'); a.href = url; a.download = 'flash-me-backup.json'; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); message('Backup exported with your decks and progress.'); };
+$('backup').onclick = () => { const url = URL.createObjectURL(new Blob([JSON.stringify(Handoff.makeBackup(state), null, 2)], {type:'application/json'})); const a = document.createElement('a'); a.href = url; a.download = 'miniflash-backup.json'; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); message('Backup exported with your decks and progress.'); };
 $('check-with-luna').onchange = () => {
   checkWithLuna = $('check-with-luna').checked;
   try { localStorage.setItem(lunaPreferenceKey, String(checkWithLuna)); }

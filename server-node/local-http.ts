@@ -35,7 +35,7 @@ export function installServePreview(app: FastifyInstance, preview: ServePreview,
         !one('x-forwarded-proto', 'https') || !one('tailscale-user-login', preview.login) ||
         headers['tailscale-funnel-request'] !== undefined ||
         ((request.method === 'POST' || origin !== undefined) && !one('origin', expectedOrigin))) {
-      return reply.code(403).header('Cache-Control', 'no-store').send({ error: 'Use the configured private Flash Me preview.' });
+      return reply.code(403).header('Cache-Control', 'no-store').send({ error: 'Use the configured private MiniFlash preview.' });
     }
     servedOrigins.set(request, preview.origin);
   });

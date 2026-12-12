@@ -41,7 +41,7 @@ if (studyDirectory !== undefined) {
 await app.listen({ host: '127.0.0.1', port });
 const address = app.server.address();
 if (typeof address !== 'object' || address === null) throw new Error('No TCP listener.');
-console.log(`Flash Me Node → http://localhost:${address.port}`);
+console.log(`MiniFlash Server → http://localhost:${address.port}`);
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.once(signal, () => { void app.close(); });
 }

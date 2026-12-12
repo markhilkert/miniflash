@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Local flashcard importer and web server."""
+"""MiniFlash local flashcard importer and web server."""
 import argparse
 import base64
 import binascii
@@ -144,13 +144,13 @@ class Handler(SimpleHTTPRequestHandler):
         hosts.update(f'{host}:{port}' for host in ('localhost', '127.0.0.1'))
         host = self.headers.get('Host')
         if self.headers.get_all('Host') != [host] or host not in hosts:
-            raise RequestError(403, 'Use the current local Flash Me origin.')
+            raise RequestError(403, 'Use the current local MiniFlash origin.')
         return host
 
     def read_local_json(self, purpose, max_bytes):
         host = self.require_local_host()
         if self.headers.get_all('Origin') != [f'http://{host}']:
-            raise RequestError(403, 'Use the current local Flash Me origin.')
+            raise RequestError(403, 'Use the current local MiniFlash origin.')
         if self.headers.get_content_type() != 'application/json' or len(self.headers.get_all('Content-Type', [])) != 1:
             raise RequestError(415, 'Use application/json.')
         lengths = self.headers.get_all('Content-Length', [])
@@ -268,11 +268,11 @@ if __name__ == '__main__':
     try:
         server = ThreadingHTTPServer(('127.0.0.1', args.port), Handler)
     except OSError as error:
-        print(f'Cannot start Flash Me on port {args.port}: {error.strerror or error}. Choose another port with --port.', file=sys.stderr)
+        print(f'Cannot start MiniFlash on port {args.port}: {error.strerror or error}. Choose another port with --port.', file=sys.stderr)
         sys.exit(1)
     server.study_data_dir = study_data_dir
     with server:
-        print(f'Flash Me → http://localhost:{server.server_port} (Ctrl+C to stop)', flush=True)
+        print(f'MiniFlash → http://localhost:{server.server_port} (Ctrl+C to stop)', flush=True)
         try:
             server.serve_forever()
         except KeyboardInterrupt:

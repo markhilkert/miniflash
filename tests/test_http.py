@@ -208,7 +208,7 @@ class HandlerTests(unittest.TestCase):
             self.assertTrue((data_dir / 'study.sqlite3').is_file())
 
     def test_static_root_and_asset_routes(self):
-        for path, marker in [('/', b'Flash Me'), ('/renderer-tests.html', b'Renderer verification'), ('/vendor/marked.js', b'Marked')]:
+        for path, marker in [('/', b'MiniFlash'), ('/renderer-tests.html', b'Renderer verification'), ('/vendor/marked.js', b'Marked')]:
             handler = self.get(path)
             self.assertEqual(handler.status, 200, path)
             self.assertIn(marker, handler.wfile.getvalue(), path)

@@ -23,7 +23,7 @@
   }
 
   function parseBackup(envelope) {
-    if (!envelope || envelope.format !== 'flash-me-backup-v1') throw Error('This file is not a Flash Me snapshot.');
+    if (!envelope || envelope.format !== 'flash-me-backup-v1') throw Error('This file is not a MiniFlash snapshot.');
     if (envelope.schema != null && envelope.schema !== 1) throw Error('This snapshot uses an unsupported schema.');
     if (envelope.label != null && typeof envelope.label !== 'string') throw Error('Invalid snapshot label.');
     if (envelope.exported_at != null && (typeof envelope.exported_at !== 'string' || !Number.isFinite(Date.parse(envelope.exported_at)))) throw Error('Invalid snapshot export time.');

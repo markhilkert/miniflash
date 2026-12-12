@@ -53,7 +53,7 @@ export function registerDueStudyRoutes(
       const origin = headers.origin;
       if (!expectedOrigin || ((posting || origin !== undefined) &&
           (origin?.length !== 1 || origin[0] !== expectedOrigin))) {
-        return fail(reply, 403, 'Use the current local Flash Me origin.');
+        return fail(reply, 403, 'Use the current local MiniFlash origin.');
       }
       if (!posting) return;
       const [media] = headers['content-type'] ?? [];
