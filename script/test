@@ -6,4 +6,5 @@ PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests
 ./script/test_fast
 node tests/renderer.test.js
 node tests/app.test.js
+node --test tests/miniflash-brand.test.mjs
 exec node --test server-node/*.test.ts
