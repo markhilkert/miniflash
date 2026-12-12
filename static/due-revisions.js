@@ -1,4 +1,4 @@
-import { cardEditor, names, renderSide, revisionNote, searchText } from './due-dialogs.js';
+import { cardEditor, draftsFor, names, renderSide, revisionDraft, revisionNote, searchText } from './due-dialogs.js';
 
 const element = name => document.getElementById('due-revisions-' + name);
 const base = '/api/srs/due/revisions';
@@ -9,6 +9,7 @@ function reason(item) {
   if (item.archived) reasons.push('Archived');
   if (item.flagged) reasons.push('Flagged');
   if (item.repeated) reasons.push(item.misses + ' misses in 30 days');
+  if (item.delayed_successes) reasons.push('1 of 2 delayed recalls');
   if (item.has_note) reasons.push('Note');
   return reasons.join(' · ');
 }
@@ -88,6 +89,64 @@ export function reviseCards({ source, title, request, post, decks, onDeckChange,
     card = undefined;
   }
 
+  function showDrafts() {
+    const entries = archived ? [] : draftsFor(scope.value, decks);
+    element('drafts').hidden = !entries.length;
+    element('draft-list').replaceChildren(...entries.map(draft => {
+      const details = document.createElement('details');
+      const rewrite = draft.kind === 'rewrite';
+      const item = cards.find(item => item.deck_id === draft.deck_id && item.card_id === draft.card_id);
+      const title = item ? (item.label ??= questionLabel(item)) : draft.title;
+      const summary = label('summary', (rewrite ? 'Rewrite' : 'Note') + ' · ' + title);
+      details.append(summary);
+      const fields = rewrite ? [['Question', draft.front], ['Answer', draft.back]] : [['Note', draft.text]];
+      for (const [name, text] of fields) {
+        const field = label('label', name);
+        const value = document.createElement('textarea');
+        value.value = text;
+        value.readOnly = true;
+        value.autocomplete = 'off';
+        field.append(value);
+        details.append(field);
+      }
+      if (item) {
+        const review = label('button', 'Review card');
+        review.type = 'button';
+        review.className = 'small';
+        review.onclick = () => {
+          selectedButton = null;
+          void openCard(item);
+        };
+        details.append(review);
+      }
+      const remove = label('button', 'Discard draft');
+      remove.type = 'button';
+      remove.className = 'quiet';
+      let confirming = false;
+      remove.onclick = () => {
+        if (!confirming) {
+          confirming = true;
+          remove.textContent = 'Confirm discard';
+          return;
+        }
+        revisionDraft(draft.kind, path(), draft).clear();
+        showDrafts();
+        message('Draft discarded.');
+        close.focus();
+      };
+      details.append(remove);
+      return details;
+    }));
+  }
+
+  function updateEditorButtons() {
+    const note = revisionDraft('note', path(), selected).value;
+    const rewrite = revisionDraft('rewrite', path(), selected).value;
+    element('edit-note').textContent = note ? 'Resume note' : card.note ? 'Edit note' : 'Add note';
+    element('rewrite').textContent = selected.read_only ? 'Make a copy' : rewrite ? 'Resume rewrite' : 'Rewrite card';
+    showDrafts();
+  }
+
   function render() {
     const words = searchText(search.value).split(/\s+/).filter(Boolean);
     const matches = cards.filter(item => words.every(word => item.search.includes(word)));
@@ -122,7 +181,8 @@ export function reviseCards({ source, title, request, post, decks, onDeckChange,
     element('archived').setAttribute('aria-pressed', String(archived));
     element('help').textContent = archived
       ? 'Restore a card to resume its original schedule.'
-      : 'Flags appear first, followed by cards you missed at least 24 hours apart in the last 30 days.';
+      : 'Flags appear first. We also suggest cards missed at least 24 hours apart in the last 30 days.';
+    element('drafts').hidden = true;
     element('empty').textContent = 'Loading cards…';
     message(notice, error);
     try {
@@ -141,7 +201,10 @@ export function reviseCards({ source, title, request, post, decks, onDeckChange,
       element('empty').textContent = 'Could not load this list.';
       reload.hidden = false;
     } finally {
-      if (!signal.aborted) busy(false);
+      if (!signal.aborted) {
+        showDrafts();
+        busy(false);
+      }
     }
   }
 
@@ -154,7 +217,10 @@ export function reviseCards({ source, title, request, post, decks, onDeckChange,
     } else if (archived) {
       hint.textContent = 'The original will resume its old schedule. Any replacement will stay active.';
     } else {
-      hint.textContent = (selected.read_only ? 'This deck is read-only. You can edit a personal copy. ' : '') +
+      const recovery = selected.repeated
+        ? 'Two correct reviews after the last miss clear the suggestion. Each needs a gap of at least 24 hours. ' +
+          (selected.flagged ? 'Your flag stays. ' : '') : '';
+      hint.textContent = recovery + (selected.read_only ? 'This deck is read-only. You can edit a personal copy. ' : '') +
         'Choose “Keep as is” to clear the flag and dismiss this suggestion until another miss.';
     }
   }
@@ -175,12 +241,11 @@ export function reviseCards({ source, title, request, post, decks, onDeckChange,
       element('reason').textContent = reason(item);
       element('note').hidden = archived && !data.note;
       element('note-text').textContent = data.note ?? '';
-      element('edit-note').textContent = data.note ? 'Edit note' : 'Add note';
+      updateEditorButtons();
       element('question').replaceChildren(renderSide(data.front, data.content_format));
       element('answer').replaceChildren(renderSide(data.back, data.content_format));
       showHistory(data.history);
       element('title').textContent = archived ? 'Archived card' : 'Revise card';
-      element('rewrite').textContent = item.read_only ? 'Make a copy' : 'Rewrite card';
       element('rewrite').hidden = element('keep').hidden = archived;
       element('archive').hidden = archived || item.read_only;
       element('restore').hidden = !archived;
@@ -218,9 +283,13 @@ export function reviseCards({ source, title, request, post, decks, onDeckChange,
 
   async function rewrite() {
     const copy = selected.read_only;
-    const replacement = copy ? null : { path: path('/replace'), ref: reference(selected) };
+    const replacement = copy ? null : { path: path('/replace'), ref: reference(selected), title: selected.deck };
     const result = await cardEditor({ post, original: card, decks: copy ? decks : [], replacement });
-    if (!result) return;
+    if (!result) {
+      updateEditorButtons();
+      element('rewrite').focus();
+      return;
+    }
     if (result.saved && copy) {
       onCopy(result.saved);
       message('Copy saved in ' + result.saved.deck + '. The original is unchanged.');
@@ -228,8 +297,9 @@ export function reviseCards({ source, title, request, post, decks, onDeckChange,
       return;
     }
     if (!copy && !result.conflict) onDeckChange(selected.deck_id);
-    const notice = result.saved ? 'Original archived. Your new card is ready in ' + selected.deck + '.' :
-      result.conflict ? 'The card changed. The list has been refreshed.' : 'Save unconfirmed. Check the deck before making another copy.';
+    const notice = result.saved?.learn_next ? 'Original archived. Your rewrite is the next new card in ' + selected.deck + '. Due reviews come first.' :
+      result.saved ? 'Original archived. Your new card is ready in ' + selected.deck + '.' :
+      result.conflict ? 'The card changed. Your draft is in this tab.' : 'Save unconfirmed. Check the deck before making another copy.';
     await load(notice, !result.saved);
     close.focus();
   }
@@ -268,19 +338,27 @@ export function reviseCards({ source, title, request, post, decks, onDeckChange,
   click('back', () => {
     message();
     showList();
-    selectedButton.focus();
+    if (selectedButton) selectedButton.focus();
+    else {
+      render();
+      (element('draft-list').querySelector('summary') ?? close).focus();
+    }
   });
   click('keep', () => change('keep'));
   click('edit-note', async () => {
-    const result = await revisionNote(post, path(), reference(selected), card.note);
-    if (!result) return;
+    const result = await revisionNote(post, path(), reference(selected), card.note, selected.deck);
+    if (!result) {
+      updateEditorButtons();
+      element('edit-note').focus();
+      return;
+    }
     if (!result.saved) {
       await load(result.conflict ? 'The card changed. The list has been refreshed.' : 'Save unconfirmed. Reopen the card to check.', true);
       return;
     }
     selected.revision = result.saved.edit_revision;
     selected.has_note = !!result.saved.revision_note;
-    selectedButton.querySelector('small').textContent = reason(selected);
+    if (selectedButton) selectedButton.querySelector('small').textContent = reason(selected);
     await openCard(selected);
   });
   click('rewrite', rewrite);
@@ -302,6 +380,7 @@ export function reviseCards({ source, title, request, post, decks, onDeckChange,
       controller.abort();
       showList();
       list.replaceChildren();
+      element('draft-list').replaceChildren();
       scope.replaceChildren();
       search.value = '';
       element('deck').textContent = '';

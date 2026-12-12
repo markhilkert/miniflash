@@ -1,7 +1,7 @@
 import { importStudyDeck, updateStudyDeckOption } from './study-deck.js';
 import { dueAnswerFeedback } from './due-answer-feedback.js';
 import { showIntervals, studyStatsDialog } from './due-pacing.js';
-import { cardEditor, browseDecks, changeRating, revisionNote } from './due-dialogs.js';
+import { cardEditor, browseDecks, changeRating, revisionDraft, revisionNote } from './due-dialogs.js';
 import { reviseCards } from './due-revisions.js';
 import { studyTimer } from './due-timer.js';
 
@@ -122,7 +122,7 @@ function updateControls() {
   flag.disabled = deckPicker.disabled || choosingDeck || staleDraft || !snapshot?.edit_revision;
   note.disabled = flag.disabled;
   note.hidden = !snapshot?.flagged && !snapshot?.revision_note;
-  note.textContent = snapshot?.revision_note ? 'Edit note' : 'Add note';
+  note.textContent = !note.hidden && noteDraft() ? 'Resume note' : snapshot?.revision_note ? 'Edit note' : 'Add note';
   flag.setAttribute('aria-pressed', String(Boolean(snapshot?.flagged)));
   flag.querySelector('span').textContent = snapshot?.flagged ? 'Flagged' : snapshot?.revision_note ? 'Flag' : 'Flag for revision';
   flag.title = snapshot?.flagged ? 'Remove flag (F)' : 'Save this card in Revise cards (F)';
@@ -244,6 +244,7 @@ function showRest() {
     const count = Math.min(snapshot.new_remaining, Number(pace.value) - (batchDone ? 0 : newInBatch));
     note.textContent = (batchDone ? 'Take a break or continue with ' : 'Start with ') +
       count + (count === 1 ? ' new card.' : ' new cards.') + ' Scheduled reviews come first.';
+    if (snapshot.learn_next) note.textContent += ' Your rewrite is the next new card.';
   } else {
     title.textContent = snapshot.next_due_at || rated ? 'Caught up for now' : 'No cards to review';
     if (allDueOption.selected) {
@@ -590,15 +591,21 @@ function revisionReference() {
   return { deck_id: snapshot.deck_id, card_id: snapshot.card.id, revision: snapshot.edit_revision };
 }
 
+function noteDraft() {
+  return snapshot?.card && revisionDraft('note', duePath('/revisions'), revisionReference()).value;
+}
+
 note.addEventListener('click', () => {
   if (note.disabled || note.hidden || !snapshot?.card) return;
   void runAction(async () => {
-    const result = await revisionNote(post, duePath('/revisions'), revisionReference(), snapshot.revision_note);
+    const result = await revisionNote(post, duePath('/revisions'), revisionReference(), snapshot.revision_note,
+      snapshot.deck_title ?? queueName());
     if (result?.saved) {
       snapshot.edit_revision = result.saved.edit_revision;
       snapshot.revision_note = result.saved.revision_note;
       flagStatus.textContent = '';
     } else if (result) return refreshQueue({ holdDirty: true, readOnly: true });
+    else flagStatus.textContent = noteDraft() ? 'Note draft kept in this tab.' : '';
     return snapshot.flagged || snapshot.revision_note ? note : flag;
   });
 });

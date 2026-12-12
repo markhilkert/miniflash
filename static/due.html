@@ -180,6 +180,11 @@
         </div>
       </div>
       <p id="due-revisions-help"></p>
+      <section id="due-revisions-drafts" aria-labelledby="due-revisions-drafts-title" hidden>
+        <h3 id="due-revisions-drafts-title">Drafts in this tab</h3>
+        <p>Open the card to continue, or expand a draft to copy its text. Reloading clears drafts.</p>
+        <div id="due-revisions-draft-list"></div>
+      </section>
       <input id="due-revisions-search" type="search" autocomplete="off" spellcheck="false" aria-label="Search questions or decks" placeholder="Search questions or decks">
       <p id="due-revisions-empty" role="status"></p>
       <ul id="due-revisions-list"></ul>
@@ -219,12 +224,13 @@
   <dialog id="due-note-dialog" class="due-dialog" aria-labelledby="due-note-title">
     <form autocomplete="off">
       <h2 id="due-note-title">Revision note</h2>
+      <p id="due-note-current" hidden></p>
       <fieldset>
         <label>What needs work?
           <textarea id="due-note-text" maxlength="400" rows="4" placeholder="For example, specify which city the question refers to."></textarea>
         </label>
       </fieldset>
-      <p>Saved on this server with the original card, even after you clear the flag. Save a blank note to remove it.</p>
+      <p>Saved notes stay on this server with the original card. Save a blank note to remove it. Unsaved edits stay in this tab until reload.</p>
       <p role="status"></p>
       <div class="dialog-actions">
         <button type="button" class="quiet">Cancel</button>
@@ -249,6 +255,10 @@
         </label>
         <label>Answer
           <textarea id="due-back" rows="2" required placeholder="Write the answer you want to recall."></textarea>
+        </label>
+        <label id="due-learn-next-field" hidden>
+          <input id="due-learn-next" type="checkbox" aria-describedby="due-learn-next-hint">
+          <span>Learn this next<small id="due-learn-next-hint">First among new cards in this deck, after due reviews.</small></span>
         </label>
         <details id="due-preview">
           <summary>Preview card</summary>

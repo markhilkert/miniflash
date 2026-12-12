@@ -11,7 +11,7 @@ export function browseDecks(request, path) {
   const filter = element('filter');
   const controller = new AbortController();
   const { signal } = controller;
-  const priority = deck => deck.due_now ? 0 : deck.new_remaining ? 1 : 2;
+  const priority = deck => deck.due_now ? 0 : deck.learn_next ? 1 : deck.new_remaining ? 2 : 3;
   let selected;
   let decks = [];
 
@@ -29,6 +29,7 @@ export function browseDecks(request, path) {
       const detail = document.createElement('span');
       const available = deck.daily_limit_reached ? 'Daily limit reached' : deck.new_remaining + ' new';
       detail.textContent = (deck.tutorial ? 'Tutorial · ' : '') + deck.due_now + ' ready · ' + available;
+      if (deck.learn_next) detail.textContent += ' · Rewrite next';
       if (!deck.due_now && deck.next_due_at) {
         detail.textContent += ' · Next ' + new Date(deck.next_due_at).toLocaleString(undefined, {
           year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
@@ -79,7 +80,7 @@ export function browseDecks(request, path) {
 }
 
 // A lost response can mean a successful write. Keep the same body and IDs for every retry.
-function saveDialog({ dialog, makeRequest, post, conflict, retryLabel }) {
+function saveDialog({ dialog, makeRequest, post, conflict, retryLabel, finishDraft }) {
   const form = dialog.querySelector('form');
   const fields = form.querySelector('fieldset');
   const cancel = form.querySelector('[type="button"]');
@@ -94,6 +95,7 @@ function saveDialog({ dialog, makeRequest, post, conflict, retryLabel }) {
   }
   status.textContent = '';
   fields.disabled = save.disabled = false;
+  cancel.textContent = finishDraft ? 'Close' : 'Cancel';
   cancel.onclick = () => dialog.close();
   dialog.oncancel = event => {
     if (cancel.disabled) event.preventDefault();
@@ -148,6 +150,7 @@ function saveDialog({ dialog, makeRequest, post, conflict, retryLabel }) {
   return new Promise(resolve => {
     dialog.onclose = () => {
       form.onsubmit = cancel.onclick = dialog.oncancel = dialog.onclose = null;
+      finishDraft?.(result);
       form.reset();
       save.textContent = label;
       cancel.textContent = 'Cancel';
@@ -161,13 +164,49 @@ export function renderSide(content, format = 'markdown') {
   return CardRenderer.renderText(content, format, { explicitCode: true });
 }
 
-export function revisionNote(post, path, ref, note) {
+// Private edits live only in the current page. Mixed and individual views share a draft.
+const drafts = new Map();
+
+export function revisionDraft(kind, path, ref) {
+  const bundled = new URL(path, location.href).searchParams.get('source') === 'bundled';
+  const { deck_id, card_id } = ref;
+  const key = JSON.stringify([bundled, deck_id, card_id, kind]);
+  return {
+    get value() { return drafts.get(key); },
+    keep(title, fields) {
+      drafts.set(key, { kind, bundled, deck_id, card_id, title, ...fields });
+    },
+    clear() { drafts.delete(key); },
+  };
+}
+
+export function draftsFor(scope, decks) {
+  const params = new URLSearchParams(scope);
+  const source = params.get('source');
+  return [...drafts.values()].filter(draft => {
+    if (draft.bundled || source === 'bundled') return draft.bundled && source === 'bundled';
+    if (source === 'custom') return draft.deck_id === params.get('deck_id');
+    if (source === 'tutorial') return decks.some(deck => deck.tutorial && deck.deck_id === draft.deck_id);
+    return source === 'all';
+  });
+}
+
+export function revisionNote(post, path, ref, note = '', title) {
+  const draft = revisionDraft('note', path, ref);
+  const current = element('note-current');
+  current.hidden = !draft.value;
+  current.textContent = draft.value ? (note ? 'Currently saved on the server\n' + note : 'No note is saved on the server.') : '';
   const field = element('note-text');
   field.readOnly = false;
-  field.value = note ?? '';
+  field.value = draft.value?.text ?? note;
   const result = saveDialog({
     dialog: element('note-dialog'), post, retryLabel: 'Retry save',
-    conflict: 'The card changed. Copy your note before closing, then reopen the card.',
+    conflict: 'The card changed. Your note draft will stay in this tab. Reopen the card to compare.',
+    finishDraft(result) {
+      current.textContent = '';
+      if (result?.saved || field.value === note) draft.clear();
+      else draft.keep(title, { text: field.value });
+    },
     makeRequest: () => ({ path, body: { ...ref, action: 'note', note: field.value.trim() } }),
   });
   field.focus();
@@ -176,6 +215,10 @@ export function revisionNote(post, path, ref, note) {
 
 export async function cardEditor({ decks = [], currentDeck, post, original, replacement }) {
   const dialog = element('editor');
+  const draft = replacement && revisionDraft('rewrite', replacement.path, replacement.ref);
+  const learnNext = element('learn-next');
+  element('learn-next-field').hidden = !replacement;
+  learnNext.checked = draft?.value?.learnNext ?? false;
   const format = original?.content_format ?? 'markdown';
   const kind = format === 'html' ? 'HTML' : 'Markdown';
   const reminder = element('editor-reminder');
@@ -183,7 +226,8 @@ export async function cardEditor({ decks = [], currentDeck, post, original, repl
   reminder.textContent = original?.note ?? '';
   element('editor-title').textContent = replacement ? 'Rewrite card' : original ? 'Make a copy' : 'Add card';
   element('editor-note').textContent = replacement
-    ? 'Edit the ' + kind + ' below. The original keeps its history in Archived. The new card starts with a fresh schedule.'
+    ? (draft.value ? 'Resuming your draft. ' : '') + 'Edit the ' + kind +
+      ' below. The original keeps its history in Archived. The new card starts fresh. Unsaved edits stay in this tab until reload.'
     : original ? 'Save an editable ' + kind + ' copy to a personal deck. The original stays in place.'
       : 'Save a Markdown card on this server.';
   dialog.querySelector('[type="submit"]').textContent = replacement ? 'Archive and replace' : original ? 'Save copy' : 'Save card';
@@ -199,6 +243,10 @@ export async function cardEditor({ decks = [], currentDeck, post, original, repl
   back.value = original?.back ?? '';
   const initialFront = front.value;
   const initialBack = back.value;
+  if (draft?.value) {
+    front.value = draft.value.front;
+    back.value = draft.value.back;
+  }
   const editable = decks.filter(deck => !deck.tutorial);
   target.replaceChildren(new Option('Create a new deck', ''), ...editable.map(deck => new Option(deck.deck, deck.deck_id)));
   element('target-field').hidden = !editable.length;
@@ -219,8 +267,12 @@ export async function cardEditor({ decks = [], currentDeck, post, original, repl
   };
   const result = saveDialog({
     dialog, post, retryLabel: 'Retry save',
-    conflict: replacement ? 'This card or deck changed. Copy your text before closing, then reopen the card.'
+    conflict: replacement ? 'This card changed. Your draft will stay in this tab. Reopen the card to review the latest version.'
       : 'This deck could not accept the card. Copy your text before closing.',
+    finishDraft: replacement ? result => {
+      if (result?.saved || (front.value === initialFront && back.value === initialBack)) draft.clear();
+      else draft.keep(replacement.title, { front: front.value, back: back.value, learnNext: learnNext.checked });
+    } : undefined,
     makeRequest() {
       if (!name.disabled && !name.value.trim()) return { error: 'Enter a name for the new deck.' };
       for (const [side, label] of [[front, 'question'], [back, 'answer']]) {
@@ -234,6 +286,7 @@ export async function cardEditor({ decks = [], currentDeck, post, original, repl
         // Textareas normalize line endings. Keep the untouched side byte-for-byte.
         return { path: replacement.path, body: {
           ...replacement.ref, action: 'replace',
+          ...(learnNext.checked ? { learn_next: true } : {}),
           front: front.value === initialFront ? original.front : front.value,
           back: back.value === initialBack ? original.back : back.value,
         } };

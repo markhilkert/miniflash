@@ -10,7 +10,7 @@
 #due-note-dialog textarea:focus-visible { outline: 2px solid var(--green); outline-offset: 2px }
 #due-revisions-note { display: flex; gap: 8px; align-items: center; margin-bottom: 12px }
 #due-revisions-note-text { min-width: 0; flex: 1 }
-#due-revisions #due-revisions-note-text:not(:empty), #due-editor-reminder {
+#due-revisions #due-revisions-note-text:not(:empty), #due-editor-reminder, #due-note-current {
   margin: 0;
   border-left: 3px solid #bd824a;
   padding: 5px 10px;
@@ -114,6 +114,32 @@
 #due-revisions-archive { margin-left: auto; color: #864519 }
 #due-revisions-confirm { background: #864519 }
 #due-editor-note { overflow-wrap: anywhere }
+#due-editor #due-learn-next-field {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  border: 1px solid #ccd6c6;
+  border-radius: 10px;
+  padding: 11px 13px;
+  background: #fffef9;
+  cursor: pointer;
+}
+#due-editor #due-learn-next-field:has(:checked) { background: #e6ebdf; border-color: var(--green) }
+#due-editor #due-learn-next { flex: none; min-height: 0; height: 20px; width: 20px; accent-color: var(--green); margin: 0 }
+#due-learn-next-field small { display: block; margin-top: 3px; font-weight: 400; font-size: 13px; line-height: 1.45 }
+#due-revisions-drafts { margin: 12px 0; padding: 14px; border-radius: 10px; background: #f6ecde; color: #70431c }
+#due-revisions-drafts h3 { font-size: 15px; margin: 0 }
+#due-revisions-drafts p { margin: 4px 0; color: inherit }
+#due-revisions-drafts summary { padding: 12px 0; cursor: pointer; font-weight: 600; overflow-wrap: anywhere }
+#due-revisions-drafts summary:focus-visible { outline: 2px solid var(--green) }
+#due-revisions-drafts label { margin: 6px 0 }
+#due-revisions-drafts .quiet { color: #804213 }
+#due-revisions-drafts textarea { min-width: 0 }
+
+@media (max-width: 360px) {
+  #due-note { padding-inline: 4px; font-size: 12px }
+  #due-flag { padding-inline: 6px }
+}
 
 @media (max-width: 480px) {
   #due-revisions { width: calc(100% - 24px); padding: 0 14px 16px; margin-block-start: 12px; max-height: calc(100dvh - 24px) }

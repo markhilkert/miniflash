@@ -1003,6 +1003,8 @@ test('Revise cards protects drafts and study time and safely retries a flag and 
   await visible(page, '#due-editor [role=status]', 'Enter a visible question');
   const revised = 'Which river flows through **Vienna, Austria**?';
   await due('front').fill(revised);
+  assert.equal(await due('learn-next').isChecked(), false);
+  await due('learn-next').check();
   await due('preview').locator('summary').click();
   await visible(page, '#due-preview-front strong', 'Vienna, Austria');
   assert.ok(await due('editor').evaluate(node => node.scrollWidth <= node.clientWidth));
@@ -1013,6 +1015,7 @@ test('Revise cards protects drafts and study time and safely retries a flag and 
   const replacements = writes.filter(write => write.key === path + '/replace');
   assert.equal(replacements.length, 2);
   assert.equal(replacements[0].body, replacements[1].body);
+  assert.equal(JSON.parse(replacements[0].body).learn_next, true);
   assert.ok(!replacements[0].body.includes('Add the country'));
   assert.ok(!writes.some(write => write.body.includes('Local draft only')));
   const replaced = await queue();
@@ -1088,6 +1091,7 @@ test('Revise cards surfaces spaced misses, respects corrections and lets the lea
   await entry.waitFor();
   assert.match(await entry.textContent(), /3 misses in 30 days/);
   await entry.click();
+  await visible(page, '#due-revisions-hint', 'Two correct reviews');
   await due('revisions-recent').locator('summary').click();
   await visible(page, '#due-revisions-history', 'Hard');
   assert.equal(await due('revisions-history').locator('li').count(), 4);
@@ -1137,20 +1141,39 @@ test('Revise cards preserves a conflicting draft and lets an old card be archive
   await visible(page, '#due-editor-note', 'HTML');
   const revision = '<p>What is the capital city of <b>Peru</b>?</p>';
   await due('front').fill(revision);
-  await save({ ...deck, deck: 'National capitals' });
+  await due('learn-next').check();
+  await save({ ...deck, deck: 'National capitals', cards: [{ ...deck.cards[0], topic: 'South America' }] });
   await page.getByRole('button', { name: 'Archive and replace' }).click();
-  await visible(page, '#due-editor [role=status]', 'Copy your text');
+  await visible(page, '#due-editor [role=status]', 'Your draft will stay in this tab');
   assert.equal(await due('front').inputValue(), revision);
   assert.equal(await due('front').isEnabled(), true);
   await due('editor').getByRole('button', { name: 'Close' }).click();
   await visible(page, '#due-revisions-list', 'National capitals');
-  await row.click();
+  await due('revisions-close').click();
+  await due('revise').click();
+  await visible(page, '#due-revisions-drafts', 'Drafts in this tab');
+  await due('revisions-search').fill('no results');
+  await due('revisions-drafts').locator('summary').click();
+  await due('revisions-drafts').getByRole('button', { name: 'Review card' }).click();
   await visible(page, '#due-revisions-question', 'Capital of Peru?');
+  await page.getByRole('button', { name: 'Resume rewrite' }).click();
+  assert.equal(await due('front').inputValue(), revision);
+  assert.equal(await due('front').isEditable(), true);
+  assert.equal(await due('learn-next').isChecked(), true);
+  await page.keyboard.press('Escape');
   await due('revisions-archive').click();
   await due('revisions-cancel').click();
   await due('revisions-archive').click();
   await due('revisions-confirm').click();
   await visible(page, '#due-revisions-message', 'Card archived');
+  await due('revisions-drafts').locator('summary').click();
+  const savedDraft = due('revisions-drafts').getByLabel('Question');
+  assert.equal(await savedDraft.inputValue(), revision);
+  assert.equal(await savedDraft.isEditable(), false);
+  assert.ok(await due('revisions').evaluate(node => node.scrollWidth <= node.clientWidth));
+  await page.getByRole('button', { name: 'Discard draft' }).click();
+  await page.getByRole('button', { name: 'Confirm discard' }).click();
+  await due('revisions-drafts').waitFor({ state: 'hidden' });
   await due('revisions-close').click();
   await visible(page, '#due-status', 'Your answer is still here');
   assert.equal(await due('draft').inputValue(), 'My private answer');
@@ -1161,6 +1184,112 @@ test('Revise cards preserves a conflicting draft and lets an old card be archive
   const queue = await (await page.request.get(origin + '/api/srs/due?source=custom&deck_id=capitals')).json();
   assert.equal(queue.new_remaining, 0);
   assert.equal(queue.due_now, 0);
+});
+
+test('Revise cards lets a rewritten card go next after due reviews even when another card is graded elsewhere', { timeout: 40000 }, async t => {
+  const now = Date.parse('2026-07-15T12:00:00Z');
+  const { page, origin, clock } = await dueTestPage(t, now);
+  const due = id => page.locator('#due-' + id);
+  const button = name => page.getByRole('button', { name, exact: true });
+  const deck = { deck_id: 'numbers', deck: 'Numbers', cards: [
+    { id: 'one', front: '2 + 2?', back: '4' },
+    { id: 'two', front: '3 + 3?', back: '6' },
+    { id: 'three', front: '4 + 4?', back: '8' },
+  ] };
+  const send = (path, data) => page.request.post(origin + '/api/srs/' + path, { data, headers: { origin } });
+  const query = '?source=custom&deck_id=numbers';
+  const queue = async () => (await page.request.get(origin + '/api/srs/due' + query)).json();
+  assert.equal((await send('decks', deck)).status(), 200);
+  await page.goto(origin + '/due#deck=numbers');
+  await due('start').click();
+  await due('flag').click();
+  await due('reveal').click();
+  await button('Medium').click();
+  await visible(page, '#due-question', '3 + 3?');
+  await due('pace').selectOption('0');
+  await due('revise').click();
+  await due('revisions-list').getByRole('button').click();
+  await button('Rewrite card').click();
+  const revised = 'What is twice two?';
+  await due('front').fill(revised);
+  await due('learn-next').check();
+  const other = await queue();
+  assert.equal((await send('due/reviews' + query, {
+    deck_id: deck.deck_id, card_id: 'two', revision: other.revision, request_id: 'remote-grade', rating: 'wrong',
+  })).status(), 200);
+  await writeFile(clock, String(now + 60_000));
+  await button('Archive and replace').click();
+  await visible(page, '#due-revisions-message', 'next new card in Numbers');
+  assert.equal(await due('revisions-drafts').isVisible(), false);
+  await due('revisions-close').click();
+  await page.locator('#due-reveal:enabled').waitFor();
+  assert.equal((await queue()).card.id, 'two');
+  await due('reveal').click();
+  await button('Medium').click();
+  await page.locator('#due-refresh:enabled').waitFor();
+  assert.equal(await due('start').isVisible(), false, 'Reviews only is respected');
+  await due('deck').selectOption({ label: 'All due · saved decks' });
+  await due('browse').click();
+  await visible(page, '#due-library-list', 'Rewrite next');
+  await due('library-list').getByRole('button').click();
+  await due('pace').selectOption('1');
+  await visible(page, '#due-rest-note', 'Your rewrite is the next new card');
+  await due('start').click();
+  await visible(page, '#due-question', revised);
+  assert.equal((await queue()).attempt_id, 'first');
+  await due('reveal').click();
+  await button('Medium').click();
+  await visible(page, '#due-rest-title', 'Batch complete');
+  await due('start').click();
+  await visible(page, '#due-question', '4 + 4?');
+});
+
+test('Revise cards keeps conflicting notes in this tab for comparison until saved or reloaded', { timeout: 35000 }, async t => {
+  const { page, origin } = await dueTestPage(t);
+  const due = id => page.locator('#due-' + id);
+  const button = name => page.getByRole('button', { name, exact: true });
+  await page.goto(origin + '/due');
+  await due('start').click();
+  await due('flag').click();
+  await due('note').click();
+  const mine = 'My unsaved wording';
+  await due('note-text').fill(mine);
+  const path = origin + '/api/srs/due';
+  const current = await (await page.request.get(path + '?source=bundled')).json();
+  const remote = 'Other device note';
+  const response = await page.request.post(path + '/revisions?source=bundled', { headers: { origin }, data: {
+    deck_id: current.deck_id, card_id: current.card.id, revision: current.edit_revision, action: 'note', note: remote,
+  } });
+  assert.equal(response.status(), 200);
+  await button('Save note').click();
+  await visible(page, '#due-note-dialog [role=status]', 'The card changed');
+  await due('note-dialog').getByRole('button', { name: 'Close' }).click();
+  await button('Resume note').click();
+  await visible(page, '#due-note-current', remote);
+  assert.equal(await due('note-text').inputValue(), mine);
+  await page.keyboard.press('Escape');
+  await due('revise').click();
+  await due('revisions-scope').selectOption('source=all');
+  await visible(page, '#due-revisions-empty', 'No cards to revise');
+  assert.equal(await due('revisions-drafts').isVisible(), false);
+  await due('revisions-scope').selectOption('source=bundled');
+  await due('revisions-list').getByRole('button').click();
+  await visible(page, '#due-revisions-note-text', remote);
+  await due('revisions').getByRole('button', { name: 'Resume note' }).click();
+  assert.equal(await due('note-text').inputValue(), mine);
+  await button('Save note').click();
+  await visible(page, '#due-revisions-note-text', mine);
+  await due('revisions-back').click();
+  assert.equal(await due('revisions-drafts').isVisible(), false);
+  await due('revisions-close').click();
+  await button('Edit note').click();
+  await due('note-text').fill('Temporary scratch text');
+  await page.keyboard.press('Escape');
+  await button('Resume note').waitFor();
+  assert.deepEqual(await page.evaluate(() => [localStorage.length, sessionStorage.length]), [0, 0]);
+  await page.reload();
+  await button('Edit note').click();
+  assert.equal(await due('note-text').inputValue(), mine);
 });
 
 test('Revise cards makes an independent copy of the read-only sample and leaves Cram untouched', { timeout: 30000 }, async t => {
@@ -1178,6 +1307,7 @@ test('Revise cards makes an independent copy of the read-only sample and leaves 
   await visible(page, '#due-revisions-hint', 'read-only');
   assert.equal(await due('revisions-archive').isVisible(), false);
   await page.getByRole('button', { name: 'Make a copy' }).click();
+  assert.equal(await due('learn-next').isVisible(), false);
   await due('name').fill('Practice');
   await due('front').fill('How many days are in a week?');
   await due('back').fill('Seven');
