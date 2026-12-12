@@ -14,6 +14,7 @@ import type { DueAnswerFeedback } from './due-answer-feedback.ts';
 const duePath = '/api/srs/due';
 const startPath = duePath + '/start';
 const reviewPath = duePath + '/reviews';
+const correctionPath = duePath + '/corrections';
 const feedbackPath = duePath + '/feedback';
 
 function fail(reply: FastifyReply, status: number, error: string) {
@@ -26,6 +27,7 @@ function readSource(request: FastifyRequest): DueSource | undefined {
   if (!url?.startsWith(prefix)) return;
   const query = url.slice(prefix.length);
   if (query === 'bundled') return { kind: 'bundled' };
+  if (query === 'all') return { kind: 'all' };
   if (query === 'tutorial') return { kind: 'tutorial' };
   const encoded = /^custom&deck_id=([^&#]+)$/.exec(query)?.[1];
   if (!encoded) return;
@@ -83,7 +85,7 @@ export function registerDueStudyRoutes(
 
     async function withQueue(request: FastifyRequest, reply: FastifyReply, action: (source: DueSource) => unknown) {
       const source = readSource(request);
-      if (!source) return fail(reply, 400, 'Choose the bundled deck or one custom deck ID.');
+      if (!source) return fail(reply, 400, 'Choose a valid study queue.');
       try { return await action(source); }
       catch (error) {
         if (error instanceof StudyConflict) return fail(reply, 409, error.message);
@@ -94,8 +96,18 @@ export function registerDueStudyRoutes(
     scope.get(duePath, async (request, reply) => withQueue(request, reply, source => {
       const next = repository.next(source);
       if (!next) return fail(reply, 404, 'Custom deck not found.');
+      reply.header('Flash-Me-Server-Time', clock().getTime());
       if (answerFeedback) reply.header('Flash-Me-Answer-Feedback', 'available');
       return next;
+    }));
+
+    scope.get(duePath + '/stats', async (request, reply) => withQueue(request, reply, source => {
+      return repository.stats(source) ?? fail(reply, 404, 'Deck not found.');
+    }));
+
+    scope.get(duePath + '/library', async (request, reply) => withQueue(request, reply, source => {
+      if (source.kind !== 'all') return fail(reply, 400, 'Choose All due to browse saved decks.');
+      return { decks: repository.library() };
     }));
 
     if (answerFeedback) scope.post(feedbackPath, { bodyLimit: maxReviewBytes }, async (request, reply) =>
@@ -137,15 +149,20 @@ export function registerDueStudyRoutes(
       return repository.start(source, input.revision);
     }));
 
-    scope.post(reviewPath, { bodyLimit: maxReviewBytes }, async (request, reply) => withQueue(request, reply, source => {
-      const input = request.body;
-      if (!record(input) || Object.keys(input).length !== 5) return fail(reply, 400, 'Invalid review fields.');
-      const { deck_id, card_id, revision, request_id, rating } = input;
-      if (!stableReference(deck_id) || !stableReference(card_id) || !stableReference(request_id, 128) ||
-          !validRevision(revision) || typeof rating !== 'string' || !Object.hasOwn(grades, rating)) {
-        return fail(reply, 400, 'Invalid review fields.');
-      }
-      return repository.review(source, { deck_id, card_id, revision, request_id, rating: rating as DueRating });
-    }));
+    function rate(request: FastifyRequest, reply: FastifyReply) {
+      return withQueue(request, reply, source => {
+        const input = request.body;
+        if (!record(input) || Object.keys(input).length !== 5) return fail(reply, 400, 'Invalid review fields.');
+        const { deck_id, card_id, revision, request_id, rating } = input;
+        if (!stableReference(deck_id) || !stableReference(card_id) || !stableReference(request_id, 128) ||
+            !validRevision(revision) || typeof rating !== 'string' || !Object.hasOwn(grades, rating)) {
+          return fail(reply, 400, 'Invalid review fields.');
+        }
+        const recordRating = request.routeOptions.url === correctionPath ? repository.correct : repository.review;
+        return recordRating(source, { deck_id, card_id, revision, request_id, rating: rating as DueRating });
+      });
+    }
+    scope.post(reviewPath, { bodyLimit: maxReviewBytes }, rate);
+    scope.post(correctionPath, { bodyLimit: maxReviewBytes }, rate);
   });
 }

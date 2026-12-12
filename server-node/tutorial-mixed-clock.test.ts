@@ -46,6 +46,56 @@ function introduce(repo: ReturnType<typeof dueStudyRepository>, source: DueSourc
   return started;
 }
 
+test('a missed tutorial waits behind new material in other decks and stats share the individual schedules', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'miniflash-mixed-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const cards = [{ id: 'shared', front: 'What is 3 + 5?', back: '8' }];
+  seedTutorialDecks(directory, [{ course: 'a', cards }, { course: 'b', cards }]);
+  let time = Date.parse('2026-02-10T13:00:00Z');
+  const study = repo(directory, () => new Date(time));
+  const mixed = { kind: 'tutorial' } as const;
+  const all = { kind: 'all' } as const;
+  const first = { kind: 'custom', deckId: 'tutorial-a' } as const;
+  const a = study.start(mixed, study.next(mixed)!.revision)!;
+  assert.equal(a.deck_id, first.deckId);
+  assert.equal(a.intervals_ms?.wrong, 60_000);
+  study.review(mixed, { deck_id: a.deck_id, card_id: 'shared', revision: a.revision,
+    request_id: 'miss', rating: 'wrong' });
+  const waiting = study.next(mixed)!;
+  assert.equal(waiting.card, null);
+  assert.equal(waiting.new_remaining, 1);
+  const b = study.start(mixed, waiting.revision)!;
+  assert.equal(b.deck_id, 'tutorial-b');
+  assert.equal(study.stats(mixed)?.due_now, 1);
+  assert.equal(study.stats(first)?.due_now, 0);
+  study.review(mixed, { deck_id: b.deck_id, card_id: 'shared', revision: b.revision,
+    request_id: 'recall', rating: 'medium' });
+  assert.equal(study.next(mixed)?.due_now, 0);
+  assert.equal(study.next(mixed)?.deck_id, first.deckId);
+  assert.equal(study.next(all)?.card, null, 'a tutorial early offer remains exclusive to learning views');
+  assert.deepEqual(study.stats(all), study.stats(mixed));
+  assert.equal(study.stats(mixed)?.upcoming[0], 2);
+  assert.equal(study.stats(first)?.upcoming[0], 1);
+  time += 86_400_000;
+  const ready = study.next(first)!;
+  assert.equal(study.stats(mixed)?.due_now, 2);
+  study.review(first, { deck_id: ready.deck_id, card_id: 'shared', revision: ready.revision,
+    request_id: 'recovered', rating: 'medium' });
+  assert.equal(study.stats(mixed)?.recalled, 1);
+  assert.equal(study.stats(mixed)?.delayed_reviews, 1);
+  const fromAll = study.next(all)!;
+  assert.equal(fromAll.deck_id, b.deck_id);
+  const review = { deck_id: b.deck_id, card_id: 'shared', revision: fromAll.revision, request_id: 'all-review', rating: 'easy' } as const;
+  const receipt = study.review(all, review);
+  assert.equal(study.next(mixed)?.due_now, 0);
+  study.correct(all, { ...review, revision: receipt.revision, rating: 'wrong' });
+  assert.equal(study.next(mixed)?.deck_id, b.deck_id);
+  assert.equal(study.next(all)?.card, null);
+  assert.deepEqual(study.stats(all), study.stats(mixed));
+  assert.equal(study.stats(all)?.delayed_reviews, 2);
+  assert.equal(study.stats(all)?.recalled, 1);
+});
+
 test('tutorial introduction limits persist across repository restart and reset at the next UTC day', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'flash-tutorial-clock-'));
   try {
@@ -70,6 +120,10 @@ test('tutorial introduction limits persist across repository restart and reset a
     assert.equal(mixed?.new_remaining, 0);
     assert.equal((mixed as { daily_limit_reached?: boolean }).daily_limit_reached, true);
     assert.equal(individual?.new_remaining, 0);
+    const capped = afterRestart.library().find(deck => deck.deck_id === 'tutorial-lab-b')!;
+    assert.equal(capped.tutorial, true);
+    assert.equal(capped.new_remaining, 0);
+    assert.equal(capped.daily_limit_reached, true);
     assert.throws(() => afterRestart.start({ kind: 'tutorial' }, mixed.revision), StudyConflict);
     assert.throws(() => afterRestart.start({ kind: 'custom', deckId: 'tutorial-lab-b' }, individual.revision), StudyConflict);
 
@@ -77,6 +131,7 @@ test('tutorial introduction limits persist across repository restart and reset a
     const nextDay = afterRestart.next({ kind: 'tutorial' });
     assert.ok(nextDay);
     assert.equal(nextDay?.new_remaining, 2);
+    assert.equal(afterRestart.library().find(deck => deck.deck_id === 'tutorial-lab-b')?.new_remaining, 2);
     const started = afterRestart.start({ kind: 'tutorial' }, nextDay.revision);
     assert.ok(started);
     assert.equal(started.new_remaining, 1);
