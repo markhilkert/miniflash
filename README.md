@@ -28,23 +28,51 @@ For local testing of server-side persistence, run `python3 server.py --study-dat
 
 ### Node server details
 
-The Node server serves the same local browser UI and bundled synthetic deck. It supports native JSON decks and plain-text, TSV, and CSV imports, including Anki's plain-text exports. Snapshot backups are still handled entirely in the browser. Use Python for binary Anki packages (`.apkg`/`.colpkg`), optional Luna feedback, or JSON containing fractional, exponent-form, or out-of-range numbers. Write IDs as strings for large identifiers; Node numeric values must be integers within ±9,007,199,254,740,991. The Node server is loopback-only.
+The Node server serves the same local browser UI and bundled synthetic deck. It supports native JSON decks and plain-text, TSV, and CSV imports, including Anki's plain-text exports. Cram snapshots stay in the browser. [Server backups](#server-backups) run on the machine that stores your decks. Use Python for binary Anki packages (`.apkg`/`.colpkg`), optional Luna feedback, or JSON containing fractional, exponent-form, or out-of-range numbers. Write IDs as strings for large identifiers. Node numeric values must be integers within ±9,007,199,254,740,991. The Node server is loopback-only.
 
 Add `--study-data-dir` to enable the separate **Server study** screen. You can review the bundled sample, or use **Import server deck** to save a native JSON deck on this Node server. Select it under **Study deck** from another browser connected to the same server; it does not need a second upload. Only use this control for decks you intend to store on the server.
 
 Import UTF-8 JSON up to 20 MiB, with a stable `deck_id` and a stable `id` on every card (at most 256 UTF-8 bytes per ID); see [the JSON format](FLASHCARD_FORMAT.md). Reimport the same deck ID to append new cards or update metadata and archive state without losing existing reviews. Omitted cards stay as they were, and omitting `archived` preserves its previous value. Use `archived: false` to restore a card. A changed question, answer, or explicitly different content format under an existing ID is rejected; give rewritten material a new ID.
 
-**Due Today** is the spaced-repetition screen for either the bundled sample or a server-imported deck. Use **Import deck** on Due Today to save and select a native JSON deck directly. Choose **Start studying** to introduce a new card, or reveal a ready card to begin. After you grade in the active tab, Due Today shows ready cards first and otherwise introduces one new card at a time. If no ready or new cards remain, the first Wrong in a row can bring a missed card back early within its ten-minute learning window. Further consecutive misses wait for the scheduled time; ordinary future reviews stay scheduled. If nothing can be shown, the app shows the next review time and checks once for a review due within ten minutes while the session is visible. After revealing an answer, **How to rate** explains the grades. Due Today displays sanitized card Markdown, with syntax highlighting only for recognized languages named on code fences (for example, `ruby`).
+## Study with Due Today
 
-You can type an optional **Your answer** draft in Due Today before showing the reference. The draft stays visible for comparison after reveal, is not saved or sent by ordinary study, and is kept through an automatic update of the same card. If another device finishes your attempt or moves the queue to a different card, use **Refresh due cards** when you are ready to move on. A repeat of the same card requires a fresh reveal. Moving to another card or reloading the page clears the draft. The normal Node launcher has no answer feedback provider. An isolated test app can inject one. When such an instance offers **Check my answer**, pressing it sends the current question, reference, and typed answer for advisory feedback. Reveal and ordinary grading never send your draft and never wait for feedback. This preview does not ship a real model integration or configure API credentials.
+Open `/due` or choose **Due Today** from Cram on a Node server with study storage enabled. Try the bundled sample, use **Add card** to create a deck or append a card, or choose **Import deck** for a native JSON deck. You can preview the question and answer as sanitized Markdown. Name the language on a code fence, such as `ruby`, to enable highlighting. The editor generates stable IDs and saves to this server. It leaves existing cards, managed tutorials and the sample alone.
 
-Due Today starts with fresh scheduling memory. Existing one-pass ratings remain in Server study, and browser Cram history and decks are not uploaded or merged. Returning to an open Due Today page refreshes its queue. An unchanged card stays open, and an unconfirmed rating keeps its **Retry rating** action so you can resend it without double-grading. A stale card must be refreshed before rating again. Use a separate data directory for each server. This server listens only on loopback. A private remote pilot requires separate Tailscale Serve configuration; do not use Funnel. The private pilot opens Due Today from its root URL, and Cram remains at `/cram`. Existing `/due` links still work. Without the private pilot configuration, the root still opens Cram. To prepare the dedicated preview instance, supply both `FLASH_ME_SERVE_ORIGIN` (the exact HTTPS origin) and `FLASH_ME_SERVE_LOGIN` (one verified Tailscale login) at runtime with its own local study data directory. With neither variable set, normal loopback behavior is unchanged. Use a trusted host and only Tailscale Serve as ingress: the preview trusts its headers on loopback and is not an authentication boundary against another process on the host. The operator must choose a fresh directory separate from any live app data.
+For a quick review, choose **All due · saved decks** under **Study deck** or bookmark `/due#queue=all`. This shows the oldest ready card across your saved decks, including tutorials. It skips the bundled sample, archived cards, new introductions and early retries. Each rating updates the original deck.
+
+When All due is caught up, **Browse decks** lets you search by name and see which decks have new material. Opening a deck checks its queue. Choose **Start studying** to introduce a card. Counts for tutorial decks share one daily allowance.
+
+**Timer** offers a 2-minute quick review or a 30-minute focus session. Untimed study is the default. The clock follows you across decks and pauses when the tab is hidden or you choose **Stop session**. Expand **Study options** to switch decks or change the pace. At zero you can finish the current card. The app waits for your rating to save, shows a summary, then lets you repeat the timer or continue untimed. Reloading clears the timer. It never changes FSRS intervals.
+
+1. Review ready cards first. **Start studying** brings in one new card. After each rating, your active tab continues automatically and pauses after five new cards. Change **New cards** to adjust the batch size, choose **Unlimited**, or choose **Reviews only** to stop new introductions. Batches count new cards started by this tab. Changing the pace or deck, or reloading the page, resets the batch count. The server still enforces the shared daily tutorial limit.
+2. Try to recall the answer before choosing **Show answer**. Use Space to reveal and 1–4 to rate outside the editor. Each rating shows an estimate of the next interval. Choose **Wrong** if you needed to see the answer. **Hard** means you recalled it correctly with effort. **Medium** is ordinary recall. Reserve **Easy** for an effortless answer you already know well.
+3. When caught up, you can leave. If the next review is within 15 minutes, the visible page counts down and checks once at the deadline. **Retry early** lets you deliberately revisit a first miss within ten minutes when the queue runs out. It records a normal rating. A consecutive miss waits for its scheduled time.
+
+**Change last rating** lets you fix a misclick once, even after the next card opens. MiniFlash recalculates the schedule from the original review time and counts one attempt. Use it before you rate another card, change decks or reload the page. Another rating or a deck update on the server can invalidate the correction. If a save loses its confirmation, choose **Retry save**, **Retry rating** or **Retry change** to resend the same request safely.
+
+**Study stats** shows delayed recall over the last 30 days, compares your ratings with FSRS predictions for learned cards, and forecasts seven days of reviews. The [pacing review](SPACED_REPETITION.md) explains the research, measured intervals, and what the 90% target means.
+
+Type an optional draft in **Your answer** before revealing the reference. Your draft and reveal stay in place when you switch between an individual deck and the same attempt in a combined queue. If the queue changes to a different card, your draft stays visible until you choose **Refresh due cards**. A repeat of the same card requires a fresh reveal. A page reload remembers the deck and pace in the current browser history entry and clears the draft.
+
+The normal Node launcher has no answer feedback provider. An isolated test app can inject one. When such an instance offers **Check my answer**, pressing it sends the current question, reference, and typed answer for advisory feedback. Reveal and ordinary grading never send your draft and never wait for feedback. This preview does not ship a real model integration or configure API credentials.
+
+Due Today starts with fresh scheduling memory. Existing one-pass ratings remain in Server study, and browser Cram history and decks are not uploaded or merged. Returning to an open Due Today page refreshes its queue. An unchanged card stays open, and an unconfirmed rating keeps its **Retry rating** action so you can resend it without double-grading. A stale card must be refreshed before rating again.
+
+### iPhone Home Screen and private access
+
+On an iPhone with access to the private server, open its `/due` page in Safari. Use **Share** → **Add to Home Screen**, enable **Open as Web App** and tap **Add**. See [Apple’s iPhone instructions](https://support.apple.com/guide/iphone/open-as-web-app-iphea86e5236/27/ios/27). A fresh Home Screen launch opens All due. A direct link such as `/due#deck=tutorial-lab-a` still opens the specified deck. The app needs a connection to the server. It does not cache decks for offline use.
+
+The server listens only on loopback. A private remote pilot requires separate Tailscale Serve configuration. Do not use Funnel. The private pilot opens Due Today from its root URL, and Cram remains at `/cram`. Without the private configuration the root still opens Cram.
+
+For a dedicated preview, configure both `FLASH_ME_SERVE_ORIGIN` (the exact HTTPS origin) and `FLASH_ME_SERVE_LOGIN` (one verified Tailscale login) at runtime. Give the preview its own fresh study directory separate from live app data. Use a trusted host and only Tailscale Serve as ingress. The preview trusts its headers on loopback and cannot authenticate another process on the host.
+
+### Scheduling and tests
 
 The scheduler uses `ts-fsrs` 6.0.0 with the FSRS-7 model and its preset weights, 90% target retention, fixed 1-minute/10-minute learning steps, a 10-minute relearning step, and interval fuzzing and model override of these steps initially off. Each stored scheduling state records the policy version. Changing that version requires an explicit schedule migration; the server will not silently reinterpret older FSRS memory. **Wrong / Hard / Medium / Easy** map to FSRS **Again / Hard / Good / Easy**. Readiness is compared as UTC instants, with review times presented in the browser's local time.
 
 After installing dependencies as shown in **Start with Due Today**, run `mise exec -- bun run typecheck` from `server-node/` to check the TypeScript server. The parity tests run real Python and Node servers on ephemeral loopback ports. They compare the browser assets, bundled deck and synthetic import responses, and independently verify both servers' SQLite study restart behavior. To run the tests on their own from the repository root: `mise exec -- node --test server-node/study-parity.test.ts`.
 
-## Study and edit cards
+## Study and edit cards in Cram
 
 Optionally type a draft in **Your answer**. Choose **Show answer**, or press **Space** outside the draft editor, to reveal the reference. Rate the card with a button or number key after revealing.
 
@@ -61,7 +89,7 @@ Combine topic, tag, and subdeck filters. A parent subdeck includes descendants. 
 
 Use **+ Card** to add a Markdown card and **Edit card** to update it. Changes to the question, answer, or rendering format reset that card’s ratings. Metadata edits preserve them. Deleting a deck removes its local history after confirmation.
 
-## Import decks
+## Import decks in Cram
 
 Use **+ Import** for [JSON decks](FLASHCARD_FORMAT.md), Anki text or CSV exports, and Anki packages (`.apkg` and `.colpkg`). Anki’s **Cards in Plain Text** export supplies rendered questions and answers for custom templates. **Notes in Plain Text** works for basic notes. Text import uses the first two non-metadata fields for the question and answer and preserves extra fields.
 
@@ -71,7 +99,23 @@ Cards can contain Markdown with fenced code or sanitized HTML. Unlabelled fences
 
 **Import separately** uses the source’s content-derived identity. **Update existing deck** applies changes to a deck you select. Updates require stable source-supplied card IDs and can append cards, edit metadata, archive cards, or restore them. A changed question, answer, or explicitly different rendering format for an existing ID rejects the update. The app previews the changes before applying them. See the [deck format](FLASHCARD_FORMAT.md) for compatibility rules.
 
-## Local data and backups
+## Server backups
+
+Run these commands on the study server from the checkout root. Substitute the directory you pass to `--study-data-dir` and new destinations outside the checkout. Each backup captures the existing MiniFlash databases, including server cards, tutorial unlocks, schedules, corrections, predictions and one-pass progress. Keep the entire backup directory private. It contains readable card text. It excludes browser Cram data, external tutorial catalogs and runtime configuration.
+
+```sh
+mise exec -- node server-node/study-backup.ts create /path/to/study /path/to/new-backup
+mise exec -- node server-node/study-backup.ts verify /path/to/new-backup
+mise exec -- node server-node/study-backup.ts restore /path/to/new-backup /path/to/new-study
+```
+
+The command uses [Node’s SQLite backup API](https://nodejs.org/api/sqlite.html#sqlitebackupsourcedb-path-options) while the server can keep running. It snapshots the two independent databases separately. Verification checks SHA-256 digests and SQLite integrity and foreign keys. Checksums detect changed files. Only restore backups you trust.
+
+Restore writes a new directory and leaves your current data intact. Start MiniFlash with `--study-data-dir /path/to/new-study` to use the restored copy. Both server launchers reject a backup directory or an interrupted restore. If interrupted, repeat the restore into a fresh directory.
+
+## Local data and Cram backups
+
+**Export backup** covers browser Cram data only. Due Today schedules and server decks live in the server study data directory.
 
 The library, rating history, and saved session live in browser storage for the specific scheme, hostname, and port. Use the same address and browser profile to resume. Clearing site data removes local progress. Use **Export backup** before clearing storage or when moving to another browser.
 
@@ -99,7 +143,7 @@ node tests/session.test.js
 
 For manual rendering checks, open `/renderer-tests.html` while the local server is running. Browser layout, keyboard focus, and file-picker behavior need browser testing.
 
-The optional two-profile Chromium acceptance test uses a sandboxed installed Chrome and Playwright-core (verified with 1.65.1). Set `FLASH_ME_CHROME` to the Chrome executable and `FLASH_ME_PLAYWRIGHT_MODULE` to the absolute path to Playwright-core's `index.mjs` in a separate temporary install, then run `mise exec -- node --test tests/browser-study.test.mjs`. The test starts and stops its own loopback server and uses fresh browser contexts plus synthetic temporary data, not your Cram history.
+The optional Chromium tests use a sandboxed installed Chrome and Playwright-core (verified with 1.65.1). Set `FLASH_ME_CHROME` to the Chrome executable and `FLASH_ME_PLAYWRIGHT_MODULE` to the absolute path to Playwright-core's `index.mjs` in a separate temporary install, then run `mise exec -- node --test tests/browser-study.test.mjs tests/browser-feedback.test.mjs`. The tests start and stop their own loopback servers and use fresh browser contexts and synthetic temporary data.
 
 ### Private tutorial companions
 
