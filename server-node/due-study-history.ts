@@ -24,6 +24,13 @@ export function reviewHistory(db: DatabaseSync) {
     LEFT JOIN fsrs_review_predictions p ON p.queue = r.queue AND p.request_id = r.request_id)`;
 }
 
+// A receipt changes when this card is rated or corrected, even if the clock did not advance.
+export function attemptReader(db: DatabaseSync) {
+  const latest = db.prepare(`SELECT receipt_revision FROM ${reviewHistory(db)}
+    WHERE queue = ? AND card_id = ? ORDER BY sequence DESC LIMIT 1`);
+  return (queue: string, cardId: string) => String(latest.get(queue, cardId)?.receipt_revision ?? 'first');
+}
+
 export function recordReviewContext(
   db: DatabaseSync, queue: string, requestId: string, deckKey: string | number, prior: PriorSchedule, now: Date,
 ) {

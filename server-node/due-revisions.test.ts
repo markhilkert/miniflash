@@ -38,7 +38,7 @@ async function setup(t: TestContext) {
     assert.ok(opened.card && 'edit_revision' in opened);
     return { deck_id: opened.deck_id, card_id: opened.card.id, revision: opened.edit_revision };
   }
-  function grade(rating: 'wrong' | 'easy', id: string) {
+  function grade(rating: 'wrong' | 'medium' | 'easy', id: string) {
     const next = study.next(source)!;
     const input = { deck_id: next.deck_id, card_id: next.card!.id, revision: next.revision, rating, request_id: id };
     const receipt = study.review(source, input);
@@ -164,6 +164,134 @@ test('only spaced misses in 30 days suggest revision and a corrected rating coun
   assert.deepEqual(changes.list(source), []);
 });
 
+test('two delayed recalls resolve a suggestion, corrections can reopen it and a manual flag survives', async t => {
+  const { study, changes, start, grade, decks, at } = await setup(t);
+  decks.import(customDeckInput({ deck_id: source.deckId, cards: [card] }));
+  start();
+  grade('wrong', 'first');
+  at(day);
+  grade('wrong', 'second');
+  assert.equal(changes.count(all), 1);
+  const due = () => at(Date.parse(study.next(source)!.next_due_at!) - initial);
+  due();
+  grade('medium', 'quick-1');
+  due();
+  grade('medium', 'quick-2');
+  assert.equal(changes.count(source), 1);
+  due();
+  grade('medium', 'one-day');
+  const [before] = changes.list(all);
+  assert.ok(before.repeated);
+  assert.equal(before.delayed_successes, 1);
+  due();
+  const correction = grade('medium', 'two-days');
+  assert.equal(study.stats(all)?.recalled, 2);
+  assert.equal(changes.count(source), 0);
+  assert.throws(() => changes.change(source, { ...before, action: 'archive' }), StudyConflict);
+  study.correct(all, { ...correction, rating: 'wrong' });
+  const [returned] = changes.list(source);
+  assert.equal(returned.misses, 3);
+  assert.equal(returned.delayed_successes, 0);
+  changes.change(all, { ...returned, action: 'flag' });
+  changes.change(all, { ...changes.list(all)[0], action: 'note', note: 'Check the wording.' });
+  due();
+  grade('medium', 'relearn');
+  due();
+  grade('medium', 'recovered-once');
+  assert.equal(changes.list(all)[0].repeated, true);
+  due();
+  grade('medium', 'recovered-twice');
+  const [manual] = changes.list(all);
+  assert.equal(manual.repeated, false);
+  assert.equal(manual.flagged, true);
+  assert.equal(changes.inspect(source, manual).note, 'Check the wording.');
+  changes.change(source, { ...manual, action: 'unflag' });
+  assert.deepEqual(changes.list(all), []);
+});
+
+test('card edits survive unrelated ratings, corrections, deck renames and imports but reject same-card changes', async t => {
+  const { study, changes, start, grade, decks, saved } = await setup(t);
+  const second = { id: 'two', front: '5 + 6?', back: '11' };
+  decks.import(customDeckInput({ deck_id: source.deckId, cards: [card, second] }));
+  const ref = start();
+  changes.change(source, { ...ref, action: 'flag' });
+  const [ungraded] = changes.list(source);
+  const own = grade('medium', 'one');
+  const [graded] = changes.list(source);
+  assert.throws(() => changes.inspect(source, ungraded), StudyConflict);
+  study.correct(source, { ...own, rating: 'easy' });
+  assert.throws(() => changes.change(source, { ...graded, action: 'archive' }), StudyConflict);
+  const [editing] = changes.list(all);
+  start();
+  const unrelated = grade('medium', 'two');
+  study.correct(source, { ...unrelated, rating: 'easy' });
+  decks.import(customDeckInput({ deck_id: source.deckId, deck: 'Renamed', cards: [{ ...second, topic: 'Addition' }] }));
+  assert.equal(changes.list(source)[0].revision, editing.revision);
+  changes.change(all, { ...editing, action: 'replace', front: 'Add 4 and 6.', back: 'Ten' });
+  assert.equal(saved().deck, 'Renamed');
+  assert.equal(saved().cards[1].topic, 'Addition');
+  assert.equal(saved().cards[2].supersedes, card.id);
+  assert.equal(saved().cards.length, 3);
+});
+
+test('Learn this next survives a restart, waits for ready reviews, then jumps 100 unseen cards exactly once', async t => {
+  const { study, changes, start, grade, decks, saved, at, directory, clock } = await setup(t);
+  const backlog = Array.from({ length: 100 }, (_, n) => ({ id: 'add-' + n, front: '1 + ' + n + '?', back: String(1 + n) }));
+  const dueCard = { id: 'other-review', front: '2 + 4?', back: '6' };
+  decks.import(customDeckInput({ deck_id: source.deckId, cards: [dueCard, card, ...backlog] }));
+  start();
+  grade('medium', 'due-later');
+  changes.change(source, { ...start(), action: 'flag' });
+  const action = { ...changes.list(all)[0], action: 'replace', front: 'Add 4 and 6.', back: 'Ten', learn_next: true } as const;
+  changes.change(all, action);
+  changes.change(source, action);
+  assert.throws(() => changes.change(source, { ...action, learn_next: false }), StudyConflict);
+  const replacement = saved().cards.at(-1);
+  assert.equal(replacement.supersedes, card.id);
+  assert.equal(replacement.learn_next, undefined);
+  assert.equal(saved().cards.length, 103);
+  const reopened = dueStudyRepository(directory, clock);
+  const waiting = reopened.next(source)!;
+  assert.ok('learn_next' in waiting && waiting.learn_next);
+  assert.equal(reopened.library()[0].learn_next, true);
+  assert.equal(waiting.new_remaining, 101);
+  assert.equal(reopened.next(all)!.new_remaining, 0);
+  assert.equal(reopened.next(all)!.card, null);
+  assert.equal(decks.next(source.deckId)?.card?.id, dueCard.id);
+  at(600_000);
+  assert.throws(() => reopened.start(source, waiting.revision), StudyConflict);
+  assert.equal(study.next(source)?.card?.id, dueCard.id);
+  grade('easy', 'due-first');
+  const introduced = reopened.start(source, reopened.next(source)!.revision)!;
+  assert.equal(introduced.card?.id, replacement.id);
+  assert.equal(introduced.attempt_id, 'first');
+  assert.equal(reopened.library()[0].learn_next, undefined);
+  grade('medium', 'replacement');
+  assert.equal(start().card_id, backlog[0].id);
+});
+
+test('unselected rewrites stay in import order and multiple priorities use the most recent choice first', async t => {
+  const { changes, start, grade, decks, saved } = await setup(t);
+  const cards = ['a', 'b', 'c', 'd'].map(id => ({ ...card, id }));
+  decks.import(customDeckInput({ deck_id: source.deckId, cards }));
+  for (const id of ['a', 'b', 'c']) {
+    const ref = start();
+    assert.equal(ref.card_id, id);
+    changes.change(all, { ...ref, action: 'flag' });
+    grade('medium', id);
+  }
+  for (const id of ['a', 'b', 'c']) {
+    const ref = changes.list(all).find(item => item.card_id === id)!;
+    changes.change(source, { ...ref, action: 'replace', front: 'Updated ' + id, back: 'Ten', learn_next: id !== 'a' });
+  }
+  const [a, b, c] = saved().cards.slice(-3);
+  assert.equal(decks.next(source.deckId)?.card?.id, 'd');
+  for (const id of [c.id, b.id, 'd', a.id]) {
+    assert.equal(start().card_id, id);
+    grade('medium', 'review-' + id);
+  }
+});
+
 test('archive and replace is atomic, preserves the old schedule, and learns new content from scratch', async t => {
   const { study, changes, start, grade, decks, saved, at } = await setup(t);
   const original = { ...card, front: '<b>4 + 6?</b>', content_format: 'html', extra_fields: ['math'] };
@@ -209,9 +337,9 @@ test('archive and replace is atomic, preserves the old schedule, and learns new 
   const newCard = start();
   assert.equal(newCard.card_id, fresh.id);
   assert.equal(study.next(source)?.attempt_id, 'first');
-  assert.throws(() => changes.change(source, { ...archived, action: 'restore' }), StudyConflict);
+  assert.equal(changes.list(all, true)[0].revision, archived.revision);
   grade('easy', 'fresh');
-  const restore = { ...changes.list(all, true)[0], action: 'restore' } as const;
+  const restore = { ...archived, action: 'restore' } as const;
   changes.change(all, restore);
   changes.change(all, restore);
   assert.deepEqual(changes.list(source, true), []);
@@ -334,6 +462,10 @@ test('revision endpoints enforce source, origin, body shape and separate text li
     assert.equal((await post({ ...replace, front }, '/replace')).status, 400);
   }
   assert.equal((await post({ ...replace, tags: ['no'] }, '/replace')).status, 400);
+  for (const learn_next of [null, 'true', 1]) {
+    assert.equal((await post({ ...replace, learn_next }, '/replace')).status, 400);
+  }
+  assert.equal((await post({ ...ref, action: 'archive', learn_next: true })).status, 400);
   assert.equal((await post(replace, '/replace')).status, 200);
   assert.equal((await post(replace, '/replace')).status, 200);
   assert.equal((await post(ref, '/card')).status, 409);

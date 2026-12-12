@@ -6,7 +6,7 @@ import { findDeck, queueGeneration, queueKey, revisionFor, savedDecks, schemaExi
 import type { Deck, DueSource, MixedSource } from './due-study-decks.ts';
 import { StudyConflict } from './study-queue.ts';
 import { desiredRetention, introduceCard, reviewIntervals, scheduleProfile, scheduleReview } from './due-study-scheduler.ts';
-import { previousSchedule, recordReviewContext, reviewHistory, saveCorrection } from './due-study-history.ts';
+import { attemptReader, previousSchedule, recordReviewContext, reviewHistory, saveCorrection } from './due-study-history.ts';
 import { revisionStatus } from './due-revisions.ts';
 import type { DueRating } from './due-study-scheduler.ts';
 import { pilotCardIds, pilotChapterId, pilotCourseId, pilotDeckId, pilotDeckName, pilotSectionId } from './tutorial-pilot.ts';
@@ -71,14 +71,6 @@ function findLearnAheadCard(db: DatabaseSync, queue: string, deck: Deck, states:
   return early;
 }
 
-function attemptId(db: DatabaseSync, queue: string, cardId: string) {
-  // Queue revisions also change on imports. The preceding receipt changes
-  // only when this card was rated, even if the clock did not advance.
-  const last = db.prepare(`SELECT receipt_revision FROM ${reviewHistory(db)} WHERE queue = ? AND card_id = ? ORDER BY sequence DESC LIMIT 1`)
-    .get(queue, cardId);
-  return last ? String(last.receipt_revision) : 'first';
-}
-
 function currentQueue(db: DatabaseSync | undefined, source: DueSource, deck: Deck, now: Date) {
   const queue = queueKey(source, deck.id);
   const generation = queueGeneration(db, queue);
@@ -87,6 +79,10 @@ function currentQueue(db: DatabaseSync | undefined, source: DueSource, deck: Dec
   ).all(queue) as SavedCard[] | undefined ?? []).map(state => [state.card_id, state]));
   const nowMs = now.getTime();
   let firstNew: Deck['cards'][number] | undefined;
+  const priorities = db && source.kind === 'custom' && tableExists(db, 'fsrs_learn_next')
+    ? new Map(db.prepare('SELECT card_id, position FROM fsrs_learn_next WHERE queue = ?').all(queue)
+      .map(row => [String(row.card_id), Number(row.position)])) : undefined;
+  let priority = 0;
   let firstReady: Deck['cards'][number] | undefined;
   let earliestReady = Infinity;
   let nextDue = Infinity;
@@ -96,7 +92,11 @@ function currentQueue(db: DatabaseSync | undefined, source: DueSource, deck: Dec
     if (card.archived === true) continue;
     const state = states.get(card.id);
     if (!state) {
-      firstNew ??= card;
+      const position = priorities?.get(card.id) ?? 0;
+      if (!firstNew || position > priority) {
+        firstNew = card;
+        priority = position;
+      }
       newRemaining++;
     } else if (state.dueMs <= nowMs) {
       dueNow++;
@@ -114,8 +114,9 @@ function currentQueue(db: DatabaseSync | undefined, source: DueSource, deck: Dec
   const card = firstReady ?? early ?? null;
   return { queue, generation, states, firstNew, snapshot: {
     deck_id: deck.id, revision: revisionFor(queue, deck.key, generation), card,
-    attempt_id: card && db ? attemptId(db, queue, card.id) : null,
+    attempt_id: card && db ? attemptReader(db)(queue, card.id) : null,
     due_now: dueNow, new_remaining: newRemaining, next_due_at: nextDue === Infinity ? null : new Date(nextDue).toISOString(),
+    ...(priority ? { learn_next: true as const } : {}),
     ...(early ? { learn_ahead: true as const } : {}),
   } };
 }
@@ -173,7 +174,7 @@ function present<T extends { deck_id: string; card: CustomDeck['cards'][number] 
   return {
     ...snapshot,
     intervals_ms: reviewIntervals(state, now),
-    ...revisionStatus(db, current.queue, current.snapshot.revision, snapshot.card.id),
+    ...revisionStatus(db, current.queue, snapshot.card, current.snapshot.attempt_id),
     ...tutorialReturn(db, snapshot.deck_id, snapshot.card.id, origin),
   };
 }
@@ -313,10 +314,11 @@ export function dueStudyRepository(directory: string, clock: () => Date, tutoria
         const limit = remainingTutorialIntroductions(db, now);
         const decks = [];
         for (const deck of savedDecks(db, 'library')) {
-          const { snapshot } = currentQueue(stateDb, { kind: 'all' }, deck, now);
+          const { snapshot } = currentQueue(stateDb, { kind: 'custom', deckId: deck.id }, deck, now);
           const tutorial = isTutorialDeck(db, deck.id);
           decks.push({
             deck_id: deck.id, deck: deck.title, due_now: snapshot.due_now, next_due_at: snapshot.next_due_at,
+            ...(snapshot.learn_next ? { learn_next: true } : {}),
             new_remaining: tutorial ? Math.min(snapshot.new_remaining, limit) : snapshot.new_remaining,
             ...(tutorial ? { tutorial: true, daily_limit_reached: limit === 0 && snapshot.new_remaining > 0 } : {}),
           });
@@ -362,6 +364,9 @@ export function dueStudyRepository(directory: string, clock: () => Date, tutoria
         advance(db, queue, generation + 1);
         db.prepare(`INSERT INTO fsrs_cards (queue, card_id, profile, due_ms, last_review_ms, memory)
           VALUES (?, ?, ?, ?, ?, ?)`).run(queue, firstNew.id, scheduleProfile, card.dueMs, card.lastReviewMs, card.memory);
+        if (snapshot.learn_next) {
+          db.prepare('DELETE FROM fsrs_learn_next WHERE queue = ? AND card_id = ?').run(queue, firstNew.id);
+        }
         if (tutorial) recordTutorialIntroduction(db, now);
         return currentSnapshot(db, source, now);
       });
