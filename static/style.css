@@ -97,3 +97,11 @@
   .due-study .actions{gap:8px;margin-top:12px}
   .due-study .server-study-decks{margin-top:16px}
 }
+@media (max-width: 650px) {
+  .study-top > div:first-child { min-width: 0; }
+  #deck-title, .deck-item strong { overflow-wrap: anywhere; }
+}
+@media (max-width: 480px) {
+  .study-top { flex-direction: column; align-items: stretch; }
+  .study-tools { max-width: none; justify-content: flex-start; }
+}
