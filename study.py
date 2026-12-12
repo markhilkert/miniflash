@@ -20,6 +20,8 @@ def database_path(directory, root):
         raise ValueError('Cannot resolve the study data directory.') from None
     if directory.is_relative_to(root.resolve()) or directory.is_relative_to((root / 'static').resolve()):
         raise ValueError('Choose a study data directory outside the repository.')
+    if (directory / 'miniflash-server-backup.json').exists():
+        raise ValueError('This is a backup or unfinished restore. Restore it into a new study directory first.')
     database = directory / 'study.sqlite3'
     if any(database.with_name(database.name + suffix).is_symlink()
            for suffix in ('', '-journal', '-wal', '-shm')):

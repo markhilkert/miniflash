@@ -8,6 +8,14 @@ import type { QueueIdentity, RecordedReview, ReviewLedger, ReviewRepository } fr
 
 const root = realpathSync(fileURLToPath(new URL('../', import.meta.url)));
 const webRoot = realpathSync(join(root, 'static'));
+export const backupManifest = 'miniflash-server-backup.json';
+
+export function checkLiveDirectory(directory: string) {
+  const marker = join(dirname(checkedDatabase(directory)), backupManifest);
+  if (lstatSync(marker, { throwIfNoEntry: false })) {
+    throw new Error('This is a backup or unfinished restore. Restore it into a new study directory before starting MiniFlash.');
+  }
+}
 
 function resolveExistingAncestors(path: string): string {
   if (lstatSync(path, { throwIfNoEntry: false })) return realpathSync(path);

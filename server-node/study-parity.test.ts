@@ -160,6 +160,20 @@ for (const [label, command] of Object.entries(backends)) {
   });
 }
 
+test('both launchers refuse a backup or interrupted restore as live storage', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'miniflash-snapshot-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  await writeFile(join(directory, 'miniflash-server-backup.json'), '{}');
+  for (const command of Object.values(backends)) {
+    await assert.rejects(async () => {
+      const server = await start(command, directory);
+      await server.stop();
+    }, /backup or unfinished restore/);
+  }
+  assert.equal(existsSync(join(directory, 'study.sqlite3')), false);
+  assert.equal(existsSync(join(directory, 'custom-study.sqlite3')), false);
+});
+
 // The same visible consumer and import payloads are sent to both real servers.
 test('Fastify serves the unchanged app and bundled deck without exposing repository files', async () => {
   const python = await start(backends.Python);

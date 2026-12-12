@@ -11,6 +11,7 @@ __pycache__/
 /logs/
 flash-me-backup*.json
 miniflash-backup*.json
+miniflash-server-backup.json
 *.apkg
 *.colpkg
 *.log

@@ -3,6 +3,7 @@ import fastify from 'fastify';
 import { registerWebRoutes } from './web-http.ts';
 import { registerCustomStudyRoutes } from './custom-study-http.ts';
 import { registerStudyRoutes } from './study-http.ts';
+import { checkLiveDirectory } from './study-sqlite.ts';
 import { installServePreview, parseServePreview } from './local-http.ts';
 import { registerDueStudyRoutes } from './due-study-http.ts';
 import { companionPath, parseCompanionOrigin, registerTutorialCompanions } from './tutorial-companion.ts';
@@ -20,6 +21,7 @@ const app = fastify({
   connectionTimeout: 5000, requestTimeout: 5000,
 });
 const studyDirectory = values['study-data-dir'];
+if (studyDirectory !== undefined) checkLiveDirectory(studyDirectory);
 const preview = parseServePreview(process.env.FLASH_ME_SERVE_ORIGIN, process.env.FLASH_ME_SERVE_LOGIN);
 const tutorialOrigin = parseCompanionOrigin(process.env.FLASH_ME_TUTORIAL_ORIGIN, preview !== undefined);
 const tutorialCatalogDirectory = parseTutorialCatalogDirectory(process.env.FLASH_ME_TUTORIAL_CATALOG_DIR);
