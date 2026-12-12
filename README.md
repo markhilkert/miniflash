@@ -58,6 +58,20 @@ The normal Node launcher has no answer feedback provider. An isolated test app c
 
 Due Today starts with fresh scheduling memory. Existing one-pass ratings remain in Server study, and browser Cram history and decks are not uploaded or merged. Returning to an open Due Today page refreshes its queue. An unchanged card stays open, and an unconfirmed rating keeps its **Retry rating** action so you can resend it without double-grading. A stale card must be refreshed before rating again.
 
+### Revise confusing cards
+
+Choose **Flag for revision** on a question or press **F** outside a text field. A flag leaves the draft, grade and due time alone. Choose **Add note** to record what needs fixing. Saving a note stores up to 400 characters on the study server. It stays with the original card when you remove its flag or archive it. Use **Edit note** and save a blank note to remove it.
+
+Open **Revise cards** next to the session controls. The study timer pauses while the list is open. Search question previews or deck names, or switch to **All saved decks** to see personal and tutorial cards together. The bundled sample has its own list. Each entry shows the reason it appeared. Open it to read the full card, see up to five recent ratings and add a note.
+
+Flags appear first. MiniFlash also suggests active cards with at least two **Wrong** ratings 24 hours or more apart in the last 30 days. A quick retry alone cannot trigger a suggestion. Corrections replace the original grade in this calculation. This is a prompt to check the wording, independent of the FSRS schedule.
+
+- **Keep as is** clears a flag and dismisses the suggestion until another miss. Use this when the card is clear and you simply need more practice.
+- **Rewrite card** opens both sides in the original format. Ask one specific question and put the answer first. Preview the result, then choose **Archive and replace**. MiniFlash archives the original with its history and adds your revision to the same deck with a fresh ID and schedule. You can introduce it as a new card in that deck.
+- **Archive** removes the card from Due Today and Server study. Use **Archived** → **Restore card** to resume the old schedule. Restoring leaves any replacement active.
+
+Sample and tutorial cards are read-only. Use **Make a copy** to adapt one in a personal deck. If a card or deck changes on another device during a rewrite, copy your text before closing the conflict message and reopen the card.
+
 ### iPhone Home Screen and private access
 
 On an iPhone with access to the private server, open its `/due` page in Safari. Use **Share** → **Add to Home Screen**, enable **Open as Web App** and tap **Add**. See [Apple’s iPhone instructions](https://support.apple.com/guide/iphone/open-as-web-app-iphea86e5236/27/ios/27). A fresh Home Screen launch opens All due. A direct link such as `/due#deck=tutorial-lab-a` still opens the specified deck. The app needs a connection to the server. It does not cache decks for offline use.
@@ -101,7 +115,7 @@ Cards can contain Markdown with fenced code or sanitized HTML. Unlabelled fences
 
 ## Server backups
 
-Run these commands on the study server from the checkout root. Substitute the directory you pass to `--study-data-dir` and new destinations outside the checkout. Each backup captures the existing MiniFlash databases, including server cards, tutorial unlocks, schedules, corrections, predictions and one-pass progress. Keep the entire backup directory private. It contains readable card text. It excludes browser Cram data, external tutorial catalogs and runtime configuration.
+Run these commands on the study server from the checkout root. Substitute the directory you pass to `--study-data-dir` and new destinations outside the checkout. Each backup captures the existing MiniFlash databases, including server cards, tutorial unlocks, flags, revision notes, schedules, corrections, predictions and one-pass progress. Keep the entire backup directory private. It contains readable card text and notes. It excludes browser Cram data, external tutorial catalogs and runtime configuration.
 
 ```sh
 mise exec -- node server-node/study-backup.ts create /path/to/study /path/to/new-backup

@@ -40,6 +40,8 @@ New IDs append cards. Keep the stored `front` and `back` exactly when reusing an
 
 Give replacement material a new ID. To remove the earlier version from practice while retaining its history, include its original ID and unchanged text with `"archived": true`. Set `"archived": false` to restore it.
 
+In Due Today, **Revise cards** → **Rewrite card** → **Archive and replace** applies both changes together. The replacement inherits the card’s format and metadata. Its `supersedes` value is the original card’s ID. Reimporting the original deck without explicit archive values leaves the replacement active and the original archived. Flags and revision notes live separately in the study database.
+
 ## Write study cards
 
 Ask one question per card. Include enough context and assumptions for the learner to answer it on its own. Put the answer first and follow with the reasoning or example that supports it. Use reviewed synthetic data for shared project examples.
