@@ -157,3 +157,9 @@ The private preview still requires the configured Tailscale identity and
 trusted ingress. The completion event contains no answers, code, or lesson
 progress and does not claim server-verifiable achievement. Never publish the
 runtime catalog or configuration.
+
+## License
+
+MiniFlash software is licensed under the [Apache License, Version 2.0](LICENSE).
+The [bundled third-party libraries](static/vendor/README.txt) retain their own
+licenses. The software license does not cover imported decks or study data.
