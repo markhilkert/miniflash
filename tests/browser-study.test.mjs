@@ -52,6 +52,73 @@ async function visible(page, selector, text) {
   await page.locator(selector).filter({ hasText: text }).waitFor({ state: 'visible' });
 }
 
+test('a timestamped Cram snapshot fits its name and controls at 320px', { timeout: 25000 }, async () => {
+  const module = process.env.FLASH_ME_PLAYWRIGHT_MODULE;
+  const executable = process.env.FLASH_ME_CHROME;
+  assert.ok(module && executable, 'Provide Playwright-core and Chrome as described in README.');
+  const { chromium } = await import(pathToFileURL(module).href);
+  const state = {
+    decks: [{ key: 'before', deck: 'Previously saved', cards: [{ id: 'one', front: '2 + 5', back: '7' }] }],
+    active: 'before',
+    progress: { before: { one: { seen: 4, got: 3, misses: 1, last: 'got' } } },
+    settings: { topic: '', shuffle: false, missed: false },
+    session: { active: 'before', queue: ['one'], position: 0, round: 2 },
+  };
+  let browser;
+  let server;
+  try {
+    server = await start();
+    const origin = 'http://127.0.0.1:' + server.port;
+    browser = await chromium.launch({ executablePath: executable, headless: true,
+      chromiumSandbox: true, timeout: 10000, args: ['--disable-background-networking'] });
+    const context = await browser.newContext({ serviceWorkers: 'block', viewport: { width: 320, height: 844 } });
+    await context.route('**/*', route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
+    const page = await context.newPage();
+    await page.goto(origin + '/');
+    await page.evaluate(saved => localStorage.setItem('flash-me-v1', JSON.stringify(saved)), state);
+    await page.reload();
+    const [download] = await Promise.all([page.waitForEvent('download'), page.locator('#backup').click()]);
+    const backupBytes = await readFile(await download.path());
+    const backup = JSON.parse(backupBytes.toString('utf8'));
+    assert.equal(backup.format, 'flash-me-backup-v1');
+    const expectedName = `Previously saved · ${backup.exported_at}`;
+    await page.locator('#file').setInputFiles({ name: download.suggestedFilename(), mimeType: 'application/json',
+      buffer: backupBytes });
+    await page.locator('#handoff-dialog [value="keep"]').click();
+    await visible(page, '#message', 'Snapshot kept separately');
+    await page.reload();
+    assert.equal(await page.locator('#deck-title').textContent(), expectedName);
+    const selectedName = page.locator('.deck-item.selected strong');
+    assert.equal(await selectedName.textContent(), expectedName);
+    const layout = await page.evaluate(() => {
+      const measure = element => {
+        const rect = element.getBoundingClientRect();
+        return { left: rect.left, right: rect.right, scrollWidth: element.scrollWidth,
+          clientWidth: element.clientWidth, scrollHeight: element.scrollHeight, clientHeight: element.clientHeight };
+      };
+      return { viewport: innerWidth, pageWidth: document.documentElement.scrollWidth,
+        title: measure(document.querySelector('#deck-title')),
+        libraryName: measure(document.querySelector('.deck-item.selected strong')),
+        edit: measure(document.querySelector('#edit')),
+        restart: measure(document.querySelector('#restart')) };
+    });
+    assert.ok(layout.pageWidth <= layout.viewport + 1, JSON.stringify(layout));
+    for (const name of ['title', 'libraryName']) {
+      const bounds = layout[name];
+      assert.ok(bounds.scrollWidth <= bounds.clientWidth + 1 &&
+        bounds.scrollHeight <= bounds.clientHeight + 1, `${name} is clipped: ${JSON.stringify(layout)}`);
+    }
+    for (const name of ['edit', 'restart']) {
+      assert.equal(await page.locator('#' + name).isVisible(), true);
+      assert.ok(layout[name].left >= -1 && layout[name].right <= layout.viewport + 1,
+        `${name} is off-screen: ${JSON.stringify(layout)}`);
+    }
+  } finally {
+    await browser?.close();
+    await server?.stop();
+  }
+});
+
 test('server study passes one real rating between independent Chrome profiles, with Cram unchanged', { timeout: 45000 }, async () => {
   const module = process.env.FLASH_ME_PLAYWRIGHT_MODULE;
   const executable = process.env.FLASH_ME_CHROME;
