@@ -7,29 +7,12 @@ import { StudyConflict } from './study-queue.ts';
 import { record } from './web-deck.ts';
 import { parseTutorialJson, readTutorialCatalog } from './tutorial-catalog.ts';
 import type { TutorialCard } from './tutorial-catalog.ts';
+import {
+  pilotCards, pilotChapterId, pilotCourseId, pilotDeckName, pilotSectionId,
+} from './tutorial-pilot.ts';
 
 export const companionPath = '/api/srs/tutorial-companions';
 const maxEventBytes = 160;
-const pilotCourseId = 'pagecraft-row-codec';
-const pilotSectionId = 'codec-exercise';
-const pilotChapterId = 'row-format';
-const pilotCards = [
-  {
-    id: 'count-utf8-bytes',
-    front: 'A row format stores a length before a UTF-8 name. What should that length count?',
-    back: 'Encoded bytes, not Unicode characters. The decoder uses the length to locate the end of the name in a byte buffer.',
-  },
-  {
-    id: 'integer-byte-order',
-    front: 'Why do the writer and reader of a binary row format agree on an integer byte order?',
-    back: 'A multibyte integer has no inherent byte order on disk. The reader needs the same order the writer used to reconstruct the original number on every machine.',
-  },
-  {
-    id: 'validate-declared-length',
-    front: 'Before slicing a row buffer using its declared field length, what must the decoder check?',
-    back: 'Check that the header is complete, the declared length is within the format limit, and the remaining buffer contains the required bytes. Reject malformed rows instead of returning a partial value.',
-  },
-];
 
 export function parseCompanionOrigin(value: string | undefined, privatePreview: boolean) {
   if (value === undefined) return;
@@ -129,7 +112,7 @@ function storeSection(db: DatabaseSync, courseId: string, deckName: string, chap
 
 function pilotCompletion(courseId: string, sectionId: string) {
   if (courseId !== pilotCourseId || sectionId !== pilotSectionId) return;
-  return { chapter_id: pilotChapterId, section_id: sectionId, deck: 'Pagecraft: row bytes', cards: pilotCards };
+  return { chapter_id: pilotChapterId, section_id: sectionId, deck: pilotDeckName, cards: pilotCards };
 }
 
 function readEvent(body: Buffer) {

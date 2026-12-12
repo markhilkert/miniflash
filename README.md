@@ -100,7 +100,9 @@ The optional two-profile Chromium acceptance test uses a sandboxed installed Chr
 
 The built-in **Pagecraft: row bytes** companion pilot remains available when
 `FLASH_ME_TUTORIAL_ORIGIN` is set by itself. It adds the pilot deck after its
-supported row codec exercise completes. General course delivery requires both
+supported row codec exercise completes. Pilot cards link to
+`<tutorial-origin>/pagecraft-row-codec/#row-format/codec-exercise`, including
+decks unlocked by earlier Flash Me versions. General course delivery requires both
 `FLASH_ME_TUTORIAL_ORIGIN` and `FLASH_ME_TUTORIAL_CATALOG_DIR` in the Flash Me
 process, alongside a separate study data directory.
 

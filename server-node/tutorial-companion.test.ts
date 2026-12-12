@@ -162,12 +162,17 @@ test('tutorial bridge stays off by default and scope stays limited to one authen
 
 test('tutorial unlock does not overwrite a manually imported deck with the reserved ID', async (t) => {
   const send = await start(t);
-  const deck = { deck_id: deckId, deck: 'My deck', cards: [{ id: 'manual', front: 'Q', back: 'A' }] };
+  const deck = { deck_id: deckId, deck: 'My deck', cards: [{ id: 'count-utf8-bytes', front: 'My question', back: 'My answer' }] };
   assert.equal((await send('POST', '/api/srs/decks', { origin: flashOrigin }, deck)).status, 200);
   assert.equal((await send('POST', path, { origin: tutorialOrigin }, event)).status, 409);
   assert.deepEqual((await send('GET', '/api/srs/decks')).json, { decks: [{ deck_id: deckId, deck: 'My deck' }] });
   const current = (await send('GET', '/api/srs/due?source=custom&deck_id=' + deckId)).json;
   assert.equal(current.new_remaining, 1);
+  const started = (await send('POST', '/api/srs/due/start?source=custom&deck_id=' + deckId,
+    { origin: flashOrigin }, { revision: current.revision })).json;
+  assert.equal(started.card.id, 'count-utf8-bytes');
+  assert.equal(Object.hasOwn(started, 'tutorial_return_url'), false);
+  assert.equal((await send('GET', '/api/srs/due?source=tutorial')).json.card, null);
 });
 
 test('new earned sections append cards while a replay keeps the earlier Due Today grade', async (t) => {
@@ -317,6 +322,51 @@ test('a legacy pilot unlock receipt survives the new catalog layout without repl
     { deck_id: deckId, unlocked: false });
   assert.deepEqual((await send('GET', '/api/srs/due' + query)).json, graded);
   assert.equal(graded.new_remaining, 0);
+});
+
+test('a legacy pilot card retains its trusted lesson return link in individual and mixed Due Today after replay', async (t) => {
+  const legacyDeck = { deck_id: deckId, deck: 'Pagecraft: row bytes', cards: [
+    { id: 'count-utf8-bytes',
+      front: 'A row format stores a length before a UTF-8 name. What should that length count?',
+      back: 'Encoded bytes, not Unicode characters. The decoder uses the length to locate the end of the name in a byte buffer.' },
+  ] };
+  const send = await start(t, true, undefined, (data) => {
+    const db = new DatabaseSync(join(data, 'custom-study.sqlite3'));
+    try {
+      db.exec(`CREATE TABLE custom_decks (
+        deck_id TEXT PRIMARY KEY NOT NULL, title_json TEXT NOT NULL,
+        revision INTEGER NOT NULL, body TEXT NOT NULL
+      );
+      CREATE TABLE tutorial_companion_unlocks (
+        deck_id TEXT PRIMARY KEY NOT NULL REFERENCES custom_decks(deck_id)
+      );`);
+      db.prepare('INSERT INTO custom_decks (deck_id, title_json, revision, body) VALUES (?, ?, 0, ?)')
+        .run(deckId, JSON.stringify(legacyDeck.deck), JSON.stringify(legacyDeck));
+      db.prepare('INSERT INTO tutorial_companion_unlocks (deck_id) VALUES (?)').run(deckId);
+    } finally { db.close(); }
+  });
+  const individualPath = '/api/srs/due?source=custom&deck_id=' + deckId;
+  const beforeStart = (await send('GET', individualPath)).json;
+  const started = await send('POST', '/api/srs/due/start?source=custom&deck_id=' + deckId,
+    { origin: flashOrigin }, { revision: beforeStart.revision });
+  assert.equal(started.status, 200);
+  const expectedReturn = tutorialOrigin + '/pagecraft-row-codec/#row-format/codec-exercise';
+  for (const snapshot of [started.json,
+    (await send('GET', individualPath)).json,
+    (await send('GET', '/api/srs/due?source=tutorial')).json]) {
+    assert.equal(snapshot.card?.id, 'count-utf8-bytes');
+    assert.equal(snapshot.deck_id, deckId);
+    assert.equal(snapshot.tutorial_return_url, expectedReturn);
+    assert.equal(snapshot.tutorial_course_title, legacyDeck.deck);
+  }
+  assert.deepEqual((await send('POST', path, { origin: tutorialOrigin }, event)).json,
+    { deck_id: deckId, unlocked: false });
+  for (const snapshot of [(await send('GET', individualPath)).json,
+    (await send('GET', '/api/srs/due?source=tutorial')).json]) {
+    assert.equal(snapshot.card?.id, 'count-utf8-bytes');
+    assert.equal(snapshot.tutorial_return_url, expectedReturn);
+    assert.equal(snapshot.tutorial_course_title, legacyDeck.deck);
+  }
 });
 
 test('explicit re-delivery appends cards to an earned section but rejects rewritten stable text', async (t) => {

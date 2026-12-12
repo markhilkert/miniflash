@@ -5,6 +5,7 @@ import { customDeckRow, customStudyTransactions } from './custom-study-sqlite.ts
 import { loadBundledDeck, StudyConflict } from './study-queue.ts';
 import { introduceCard, scheduleProfile, scheduleReview } from './due-study-scheduler.ts';
 import type { DueRating } from './due-study-scheduler.ts';
+import { pilotCardIds, pilotChapterId, pilotCourseId, pilotDeckId, pilotDeckName, pilotSectionId } from './tutorial-pilot.ts';
 
 export type DueSource = { kind: 'bundled' } | { kind: 'custom'; deckId: string } | { kind: 'tutorial' };
 export type DueReview = { deck_id: string; card_id: string; request_id: string; rating: DueRating; revision: string };
@@ -175,7 +176,14 @@ function tutorialDecks(db: DatabaseSync | undefined): Deck[] {
 }
 
 function tutorialReturn(db: DatabaseSync | undefined, deckId: string, cardId: string, origin?: string) {
-  if (!origin || !tableExists(db, 'tutorial_companion_cards')) return;
+  if (!origin) return;
+  if (deckId === pilotDeckId && pilotCardIds.has(cardId) && isTutorialDeck(db, deckId)) {
+    return {
+      tutorial_return_url: `${origin}/${pilotCourseId}/#${pilotChapterId}/${pilotSectionId}`,
+      tutorial_course_title: pilotDeckName,
+    };
+  }
+  if (!tableExists(db, 'tutorial_companion_cards')) return;
   const row = db!.prepare(`SELECT c.course_id, c.section_id, s.chapter_id, d.body
     FROM tutorial_companion_cards c
     JOIN tutorial_companion_sections s ON s.course_id = c.course_id AND s.section_id = c.section_id
