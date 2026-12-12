@@ -64,13 +64,15 @@ Choose **Flag for revision** on a question or press **F** outside a text field. 
 
 Open **Revise cards** next to the session controls. The study timer pauses while the list is open. Search question previews or deck names, or switch to **All saved decks** to see personal and tutorial cards together. The bundled sample has its own list. Each entry shows the reason it appeared. Open it to read the full card, see up to five recent ratings and add a note.
 
-Flags appear first. MiniFlash also suggests active cards with at least two **Wrong** ratings 24 hours or more apart in the last 30 days. A quick retry alone cannot trigger a suggestion. Corrections replace the original grade in this calculation. This is a prompt to check the wording, independent of the FSRS schedule.
+Flags appear first. MiniFlash also suggests active cards with at least two **Wrong** ratings 24 hours or more apart in the last 30 days. The suggestion clears after two successful delayed reviews following the latest miss. Each must be at least 24 hours after that card’s preceding attempt. A quick success does not count, and a new miss restarts the count. Correcting a rating updates the result. Manual flags stay until you clear them or archive the card. These suggestions leave the FSRS schedule alone.
 
 - **Keep as is** clears a flag and dismisses the suggestion until another miss. Use this when the card is clear and you simply need more practice.
 - **Rewrite card** opens both sides in the original format. Ask one specific question and put the answer first. Preview the result, then choose **Archive and replace**. MiniFlash archives the original with its history and adds your revision to the same deck with a fresh ID and schedule. You can introduce it as a new card in that deck.
 - **Archive** removes the card from Due Today and Server study. Use **Archived** → **Restore card** to resume the old schedule. Restoring leaves any replacement active.
 
-Sample and tutorial cards are read-only. Use **Make a copy** to adapt one in a personal deck. If a card or deck changes on another device during a rewrite, copy your text before closing the conflict message and reopen the card.
+Select **Learn this next** before saving a rewrite to move it ahead of other new cards in its deck. The most recent choice comes first. Scheduled reviews, batch limits and **Reviews only** still apply. **All due** never introduces new cards. When caught up there, choose **Browse decks** and look for **Rewrite next**. Unchecked rewrites keep the usual import order. Sample and tutorial cards are read-only. Use **Make a copy** to adapt one in a personal deck.
+
+Grading another card on a second device leaves your rewrite open. If the same card changes, close the editor and review its current version before saving again. **Revise cards** → **Drafts in this tab** keeps unfinished rewrites and notes until you save, discard, reload or leave the page. Expand a draft to review the card or copy your text, even if the original is no longer listed. Unsaved drafts stay in page memory and are excluded from backups.
 
 ### iPhone Home Screen and private access
 
