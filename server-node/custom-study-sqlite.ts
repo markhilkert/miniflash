@@ -16,6 +16,13 @@ export function customDeckRow(db: DatabaseSync, id: string) {
   return db.prepare('SELECT revision, body FROM custom_decks WHERE deck_id = ?').get(id) as DeckRow | undefined;
 }
 
+function isTutorialDeck(db: DatabaseSync, id: string) {
+  if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'tutorial_companion_unlocks'").get()) {
+    return false;
+  }
+  return !!db.prepare('SELECT 1 FROM tutorial_companion_unlocks WHERE deck_id = ?').get(id);
+}
+
 function firstUnreviewed(db: DatabaseSync, deck: CustomDeck) {
   const reviewed = new Set(db.prepare('SELECT card_id FROM custom_reviews WHERE deck_id = ?')
     .all(deck.deck_id).map(row => row.card_id));
@@ -65,10 +72,12 @@ export function customStudyRepository(directory: string) {
   return {
     list() {
       return transact(false, db => db.prepare('SELECT deck_id, title_json FROM custom_decks ORDER BY rowid').all()
-        .map(row => ({ deck_id: row.deck_id, deck: JSON.parse(row.title_json as string) }))) ?? [];
+        .map(row => ({ deck_id: row.deck_id, deck: JSON.parse(row.title_json as string),
+          ...(isTutorialDeck(db, row.deck_id as string) ? { tutorial: true } : {}) }))) ?? [];
     },
     import(incoming: Parameters<typeof mergeCustomDeck>[1]) {
       return transact(true, db => {
+        if (isTutorialDeck(db, incoming.id)) throw new StudyConflict('Tutorial decks are managed by their course catalog.');
         const row = customDeckRow(db, incoming.id);
         const before = row ? JSON.parse(row.body) as CustomDeck : undefined;
         const { deck, stored, changed } = mergeCustomDeck(before, incoming);

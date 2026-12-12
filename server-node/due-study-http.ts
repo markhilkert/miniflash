@@ -26,6 +26,7 @@ function readSource(request: FastifyRequest): DueSource | undefined {
   if (!url?.startsWith(prefix)) return;
   const query = url.slice(prefix.length);
   if (query === 'bundled') return { kind: 'bundled' };
+  if (query === 'tutorial') return { kind: 'tutorial' };
   const encoded = /^custom&deck_id=([^&#]+)$/.exec(query)?.[1];
   if (!encoded) return;
   try {
@@ -40,9 +41,9 @@ function validRevision(value: unknown): value is string {
 
 export function registerDueStudyRoutes(
   app: FastifyInstance, directory: string, clock = () => new Date(),
-  { answerFeedback }: { answerFeedback?: DueAnswerFeedback } = {},
+  { answerFeedback, tutorialOrigin }: { answerFeedback?: DueAnswerFeedback; tutorialOrigin?: string } = {},
 ) {
-  const repository = dueStudyRepository(directory, clock);
+  const repository = dueStudyRepository(directory, clock, tutorialOrigin);
   app.register(async scope => {
     scope.addHook('onRequest', async (request, reply) => {
       reply.header('Cache-Control', 'no-store').header('X-Content-Type-Options', 'nosniff');

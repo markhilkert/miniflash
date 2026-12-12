@@ -16,6 +16,7 @@
       <div class="server-study-decks">
         <label for="due-deck">Study deck</label>
         <select id="due-deck" disabled><option value="">Bundled Ruby sample</option></select>
+        <button type="button" id="due-tutorial-queue" class="small" aria-pressed="false" hidden>All tutorials</button>
         <button type="button" id="due-import" class="small" disabled>Import deck</button>
         <input type="file" id="due-import-file" accept=".json,application/json" hidden>
       </div>
@@ -41,6 +42,7 @@
           </div>
         </div>
       </section>
+      <a id="due-tutorial-return" class="small" hidden></a>
       <div class="actions server-study-actions">
         <button type="button" id="due-reveal" class="primary" hidden>Show answer</button>
         <button type="button" class="rating" data-due-rating="wrong" hidden>Wrong</button>

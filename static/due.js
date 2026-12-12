@@ -3,11 +3,13 @@ import { dueAnswerFeedback } from './due-answer-feedback.js';
 
 const element = name => document.getElementById('due-' + name);
 const deckPicker = element('deck');
+const tutorialQueueButton = element('tutorial-queue');
 const importButton = element('import');
 const importFile = element('import-file');
 const importNotice = element('import-status');
 const gradeHelp = element('grade-help');
 const statusNotice = element('status');
+const tutorialReturn = element('tutorial-return');
 const card = element('card');
 const question = element('question');
 const draft = element('draft');
@@ -26,6 +28,7 @@ let loadingCatalog = true;
 let busy = false;
 let paused = false;
 let choosingDeck = false;
+let tutorialQueueSelected = false;
 let activeSession = false;
 let continueAfterReview = false;
 let dueTimer = null;
@@ -51,7 +54,8 @@ function serverRequest(path, options) {
 
 function duePath(suffix = '') {
   const deckId = deckPicker.value;
-  const query = deckId ? { source: 'custom', deck_id: deckId } : { source: 'bundled' };
+  const query = tutorialQueueSelected ? { source: 'tutorial' }
+    : deckId ? { source: 'custom', deck_id: deckId } : { source: 'bundled' };
   return '/api/srs/due' + suffix + '?' + new URLSearchParams(query);
 }
 
@@ -61,6 +65,7 @@ function post({ path, body, signal }) {
 
 function updateControls() {
   importButton.disabled = deckPicker.disabled = busy || loadingCatalog || paused || pendingReview !== null;
+  tutorialQueueButton.disabled = busy || loadingCatalog || paused || pendingReview !== null;
   for (const button of [start, retry]) button.disabled = busy;
   refresh.disabled = busy || pendingReview !== null;
   for (const button of [reveal, ...ratings]) button.disabled = busy || staleDraft;
@@ -98,6 +103,9 @@ function clearCard() {
   draft.value = '';
   for (const node of [card, answerPanel, reveal, start, retry, refresh, gradeHelp, ...ratings]) node.hidden = true;
   question.textContent = answer.textContent = '';
+  tutorialReturn.hidden = true;
+  tutorialReturn.removeAttribute('href');
+  tutorialReturn.textContent = '';
 }
 
 function showCardSide(container, text, format) {
@@ -106,13 +114,15 @@ function showCardSide(container, text, format) {
 
 function showQueueStatus(next) {
   const counts = next.due_now + ' ready now. ' + next.new_remaining + ' new available.';
+  const limit = next.daily_limit_reached
+    ? 'Daily limit reached; more new cards are available at 00:00 UTC. ' : '';
   const date = next.next_due_at ? new Date(next.next_due_at) : null;
   let when = '';
   if (date) {
     const localTime = date.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
     when = ' Next review: ' + localTime + ' (' + Intl.DateTimeFormat().resolvedOptions().timeZone + ').';
   }
-  statusNotice.textContent = (next.learn_ahead ? 'Retrying a missed card early. ' :
+  statusNotice.textContent = limit + (next.learn_ahead ? 'Retrying a missed card early. ' :
     next.card ? '' : 'No reviews are ready. ') + counts + when;
 }
 
@@ -123,6 +133,11 @@ function showSnapshot(next) {
   if (next.card) {
     showCardSide(question, next.card.front, next.card.content_format);
     card.hidden = reveal.hidden = false;
+    if (next.tutorial_return_url) {
+      tutorialReturn.href = next.tutorial_return_url;
+      tutorialReturn.textContent = 'Return to tutorial: ' + next.tutorial_course_title;
+      tutorialReturn.hidden = false;
+    }
     return reveal;
   }
   start.hidden = next.new_remaining === 0;
@@ -292,6 +307,7 @@ async function loadCatalog() {
     if (!response.ok) throw new Error();
     const { decks } = await response.json();
     for (const deck of decks) updateStudyDeckOption(deckPicker, deck);
+    tutorialQueueButton.hidden = !decks.some(deck => deck.tutorial === true);
   } catch {
     element('catalog-status').textContent = 'Could not load imported decks. Reload this page to retry the deck list.';
   } finally {
@@ -362,6 +378,17 @@ async function submitReview() {
 
 deckPicker.addEventListener('change', () => {
   if (deckPicker.disabled) return;
+  tutorialQueueSelected = false;
+  tutorialQueueButton.setAttribute('aria-pressed', 'false');
+  endStudySession();
+  pausedDraft = null;
+  void runAction(loadSnapshot);
+});
+tutorialQueueButton.addEventListener('click', () => {
+  if (tutorialQueueButton.disabled || tutorialQueueButton.hidden) return;
+  tutorialQueueSelected = true;
+  tutorialQueueButton.setAttribute('aria-pressed', 'true');
+  deckPicker.selectedIndex = -1;
   endStudySession();
   pausedDraft = null;
   void runAction(loadSnapshot);
@@ -389,9 +416,11 @@ importFile.addEventListener('change', () => {
     const { deck, message } = await importStudyDeck(file, serverRequest);
     importNotice.textContent = message;
     if (!deck) return importButton;
-    const isSameDeck = deckPicker.value === deck.deck_id;
+    const isSameDeck = !tutorialQueueSelected && deckPicker.value === deck.deck_id;
     updateStudyDeckOption(deckPicker, deck);
     if (isSameDeck) return refreshQueue({ holdDirty: true });
+    tutorialQueueSelected = false;
+    tutorialQueueButton.setAttribute('aria-pressed', 'false');
     endStudySession();
     deckPicker.value = deck.deck_id;
     pausedDraft = null;
@@ -466,5 +495,11 @@ window.addEventListener('pageshow', event => {
   if (event.persisted) refreshOnReturn();
 });
 
-void loadCatalog();
-void runAction(() => loadSnapshot({ focus: false }));
+void runAction(async () => {
+  await loadCatalog();
+  const requestedDeck = new URLSearchParams(window.location.hash.slice(1)).get('deck');
+  if (requestedDeck && Array.from(deckPicker.options).some(option => option.value === requestedDeck)) {
+    deckPicker.value = requestedDeck;
+  }
+  return loadSnapshot({ focus: false });
+});

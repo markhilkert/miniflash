@@ -6,6 +6,7 @@ import { registerStudyRoutes } from './study-http.ts';
 import { installServePreview, parseServePreview } from './local-http.ts';
 import { registerDueStudyRoutes } from './due-study-http.ts';
 import { companionPath, parseCompanionOrigin, registerTutorialCompanions } from './tutorial-companion.ts';
+import { parseTutorialCatalogDirectory } from './tutorial-catalog.ts';
 
 const { values } = parseArgs({
   options: { port: { type: 'string', default: '8765' }, 'study-data-dir': { type: 'string' } },
@@ -21,6 +22,10 @@ const app = fastify({
 const studyDirectory = values['study-data-dir'];
 const preview = parseServePreview(process.env.FLASH_ME_SERVE_ORIGIN, process.env.FLASH_ME_SERVE_LOGIN);
 const tutorialOrigin = parseCompanionOrigin(process.env.FLASH_ME_TUTORIAL_ORIGIN, preview !== undefined);
+const tutorialCatalogDirectory = parseTutorialCatalogDirectory(process.env.FLASH_ME_TUTORIAL_CATALOG_DIR);
+if (tutorialCatalogDirectory && !tutorialOrigin) {
+  throw new Error('Tutorial catalog delivery requires FLASH_ME_TUTORIAL_ORIGIN.');
+}
 if (tutorialOrigin && !studyDirectory) throw new Error('Tutorial companions require a separate study data directory.');
 if (preview) {
   if (!studyDirectory) throw new Error('Serve preview requires a separate study data directory.');
@@ -30,8 +35,8 @@ registerWebRoutes(app, { studyEnabled: studyDirectory !== undefined, privatePrev
 if (studyDirectory !== undefined) {
   registerStudyRoutes(app, studyDirectory);
   registerCustomStudyRoutes(app, studyDirectory);
-  registerDueStudyRoutes(app, studyDirectory);
-  if (tutorialOrigin) registerTutorialCompanions(app, studyDirectory, tutorialOrigin);
+  registerDueStudyRoutes(app, studyDirectory, () => new Date(), { tutorialOrigin });
+  if (tutorialOrigin) registerTutorialCompanions(app, studyDirectory, tutorialOrigin, tutorialCatalogDirectory);
 }
 await app.listen({ host: '127.0.0.1', port });
 const address = app.server.address();

@@ -6,11 +6,12 @@ import { loadBundledDeck, StudyConflict } from './study-queue.ts';
 import { introduceCard, scheduleProfile, scheduleReview } from './due-study-scheduler.ts';
 import type { DueRating } from './due-study-scheduler.ts';
 
-export type DueSource = { kind: 'bundled' } | { kind: 'custom'; deckId: string };
+export type DueSource = { kind: 'bundled' } | { kind: 'custom'; deckId: string } | { kind: 'tutorial' };
 export type DueReview = { deck_id: string; card_id: string; request_id: string; rating: DueRating; revision: string };
 type Deck = { id: string; key: number | string; cards: CustomDeck['cards'] };
 type SavedCard = { card_id: string; dueMs: number; lastReviewMs: number | null; memory: string; profile: string };
 const learnAheadWindowMs = 10 * 60_000;
+const tutorialDailyNewLimit = 10;
 
 function setup(db: DatabaseSync) {
   db.exec(`
@@ -37,7 +38,15 @@ function setup(db: DatabaseSync) {
       receipt_revision TEXT NOT NULL,
       PRIMARY KEY (queue, request_id)
     );
+    CREATE TABLE IF NOT EXISTS tutorial_new_introductions (
+      utc_day TEXT PRIMARY KEY NOT NULL,
+      count INTEGER NOT NULL CHECK (count >= 0)
+    );
   `);
+}
+
+function tableExists(db: DatabaseSync | undefined, name: string) {
+  return !!db?.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?").get(name);
 }
 
 function schemaExists(db: DatabaseSync | undefined) {
@@ -46,6 +55,7 @@ function schemaExists(db: DatabaseSync | undefined) {
 
 function findDeck(db: DatabaseSync | undefined, source: DueSource): Deck | undefined {
   if (source.kind === 'bundled') return loadBundledDeck();
+  if (source.kind === 'tutorial' || !tableExists(db, 'custom_decks')) return;
   const row = db && customDeckRow(db, source.deckId);
   if (row) return { id: source.deckId, key: row.revision, cards: (JSON.parse(row.body) as CustomDeck).cards };
 }
@@ -127,6 +137,104 @@ function currentQueue(db: DatabaseSync | undefined, source: DueSource, deck: Dec
   } };
 }
 
+function utcDay(now: Date) {
+  return now.toISOString().slice(0, 10);
+}
+
+function tutorialIntroductionsToday(db: DatabaseSync | undefined, now: Date) {
+  if (!tableExists(db, 'tutorial_new_introductions')) return 0;
+  const row = db!.prepare('SELECT count FROM tutorial_new_introductions WHERE utc_day = ?').get(utcDay(now));
+  return typeof row?.count === 'number' ? row.count : 0;
+}
+
+function remainingTutorialIntroductions(db: DatabaseSync | undefined, now: Date) {
+  return Math.max(0, tutorialDailyNewLimit - tutorialIntroductionsToday(db, now));
+}
+
+function recordTutorialIntroduction(db: DatabaseSync, now: Date) {
+  const day = utcDay(now);
+  db.prepare('DELETE FROM tutorial_new_introductions WHERE utc_day < ?').run(day);
+  db.prepare(`INSERT INTO tutorial_new_introductions (utc_day, count) VALUES (?, 1)
+    ON CONFLICT(utc_day) DO UPDATE SET count = count + 1`).run(day);
+}
+
+function isTutorialDeck(db: DatabaseSync | undefined, deckId: string) {
+  return tableExists(db, 'tutorial_companion_unlocks') &&
+    !!db!.prepare('SELECT 1 FROM tutorial_companion_unlocks WHERE deck_id = ?').get(deckId);
+}
+
+function tutorialDecks(db: DatabaseSync | undefined): Deck[] {
+  if (!tableExists(db, 'tutorial_companion_unlocks') || !tableExists(db, 'custom_decks')) return [];
+  return (db!.prepare(`SELECT d.deck_id, d.revision, d.body FROM custom_decks d
+    JOIN tutorial_companion_unlocks u ON u.deck_id = d.deck_id ORDER BY d.deck_id`).all() as
+      Array<{ deck_id: string; revision: number; body: string }>).map(row => ({
+    id: row.deck_id,
+    key: row.revision,
+    cards: (JSON.parse(row.body) as CustomDeck).cards,
+  }));
+}
+
+function tutorialReturn(db: DatabaseSync | undefined, deckId: string, cardId: string, origin?: string) {
+  if (!origin || !tableExists(db, 'tutorial_companion_cards')) return;
+  const row = db!.prepare(`SELECT c.course_id, c.section_id, s.chapter_id, d.body
+    FROM tutorial_companion_cards c
+    JOIN tutorial_companion_sections s ON s.course_id = c.course_id AND s.section_id = c.section_id
+    JOIN custom_decks d ON d.deck_id = c.deck_id
+    WHERE c.deck_id = ? AND c.card_id = ?`).get(deckId, cardId);
+  if (!row || typeof row.course_id !== 'string' || typeof row.chapter_id !== 'string' ||
+      typeof row.section_id !== 'string') return;
+  const body = JSON.parse(row.body as string) as CustomDeck;
+  return {
+    tutorial_return_url: `${origin}/${row.course_id}/#${row.chapter_id}/${row.section_id}`,
+    tutorial_course_title: typeof body.deck === 'string' ? body.deck : row.course_id,
+  };
+}
+
+function withTutorialReturn<T extends { card: CustomDeck['cards'][number] | null }>(
+  db: DatabaseSync | undefined, snapshot: T, origin?: string,
+) {
+  if (!snapshot.card || !('deck_id' in snapshot) || typeof snapshot.deck_id !== 'string') return snapshot;
+  return { ...snapshot, ...tutorialReturn(db, snapshot.deck_id, snapshot.card.id, origin) };
+}
+
+function currentTutorialQueue(db: DatabaseSync, now: Date) {
+  const stateDb = schemaExists(db) ? db : undefined;
+  const queues = tutorialDecks(db).map(deck => ({
+    deck,
+    current: currentQueue(stateDb, { kind: 'custom', deckId: deck.id }, deck, now),
+  }));
+  const ready = queues.filter(item => item.current.snapshot.card && item.current.snapshot.due_now > 0);
+  const early = queues.filter(item => item.current.snapshot.card && item.current.snapshot.learn_ahead);
+  const rank = (item: typeof queues[number]) =>
+    item.current.states.get(item.current.snapshot.card!.id)?.dueMs ?? Infinity;
+  ready.sort((left, right) => rank(left) - rank(right) || left.deck.id.localeCompare(right.deck.id));
+  early.sort((left, right) => rank(left) - rank(right) || left.deck.id.localeCompare(right.deck.id));
+  const selected = ready[0] ?? early[0];
+  const firstNew = queues.find(item => item.current.firstNew);
+  const dailyCount = tutorialIntroductionsToday(db, now);
+  const remaining = Math.max(0, tutorialDailyNewLimit - dailyCount);
+  const rawNewRemaining = queues.reduce((total, item) => total + item.current.snapshot.new_remaining, 0);
+  const nextDue = queues.reduce((earliest, item) => {
+    const due = item.current.snapshot.next_due_at;
+    return due ? Math.min(earliest, Date.parse(due)) : earliest;
+  }, Infinity);
+  const revision = createHash('sha256').update(JSON.stringify([
+    'tutorial-mixed-v1', scheduleProfile, utcDay(now), dailyCount,
+    queues.map(item => [item.deck.id, item.current.snapshot.revision]),
+  ])).digest('hex');
+  const snapshot = {
+    deck_id: selected?.deck.id ?? 'tutorial', revision,
+    card: selected?.current.snapshot.card ?? null,
+    attempt_id: selected?.current.snapshot.attempt_id ?? null,
+    due_now: queues.reduce((total, item) => total + item.current.snapshot.due_now, 0),
+    new_remaining: Math.min(rawNewRemaining, remaining),
+    ...(rawNewRemaining > 0 && remaining === 0 ? { daily_limit_reached: true as const } : {}),
+    next_due_at: nextDue === Infinity ? null : new Date(nextDue).toISOString(),
+    ...(selected?.current.snapshot.learn_ahead ? { learn_ahead: true as const } : {}),
+  };
+  return { queues, firstNew, selected, snapshot };
+}
+
 function advance(db: DatabaseSync, queue: string, generation: number) {
   db.prepare(`INSERT INTO fsrs_queues (queue, generation) VALUES (?, ?)
     ON CONFLICT(queue) DO UPDATE SET generation = excluded.generation`).run(queue, generation);
@@ -136,30 +244,64 @@ function stale() {
   return new StudyConflict('The Due Today queue changed, or the card is not ready. Refresh the queue.');
 }
 
-export function dueStudyRepository(directory: string, clock: () => Date) {
+export function dueStudyRepository(directory: string, clock: () => Date, tutorialOrigin?: string) {
   const transact = customStudyTransactions(directory);
+
+  function currentSnapshot(db: DatabaseSync | undefined, source: DueSource, now: Date) {
+    if (source.kind === 'tutorial') {
+      if (!db) return;
+      return withTutorialReturn(db, currentTutorialQueue(db, now).snapshot, tutorialOrigin);
+    }
+    const deck = findDeck(db, source);
+    if (!deck) return;
+    const current = currentQueue(schemaExists(db) ? db : undefined, source, deck, now);
+    if (source.kind === 'custom' && isTutorialDeck(db, source.deckId)) {
+      const rawNewRemaining = current.snapshot.new_remaining;
+      const remaining = remainingTutorialIntroductions(db, now);
+      current.snapshot.new_remaining = Math.min(rawNewRemaining, remaining);
+      if (rawNewRemaining > 0 && remaining === 0) {
+        Object.assign(current.snapshot, { daily_limit_reached: true as const });
+      }
+    }
+    return withTutorialReturn(db, current.snapshot, tutorialOrigin);
+  }
 
   return {
     next(source: DueSource) {
-      const next = (db?: DatabaseSync) => {
-        const deck = findDeck(db, source);
-        return deck && currentQueue(schemaExists(db) ? db : undefined, source, deck, clock()).snapshot;
-      };
+      const next = (db?: DatabaseSync) => currentSnapshot(db, source, clock());
       return transact(false, next) ?? (source.kind === 'bundled' ? next() : undefined);
     },
     start(source: DueSource, revision: string) {
       return transact(true, db => {
-        const deck = findDeck(db, source);
-        if (!deck) throw stale();
         setup(db);
         const now = clock();
+        if (source.kind === 'tutorial') {
+          const current = currentTutorialQueue(db, now);
+          if (current.snapshot.revision !== revision || current.snapshot.due_now !== 0 ||
+              current.selected || !current.firstNew || current.snapshot.new_remaining === 0) throw stale();
+          if (remainingTutorialIntroductions(db, now) === 0) throw stale();
+          const { deck, current: queue } = current.firstNew;
+          const card = introduceCard(queue.firstNew!.id, now);
+          advance(db, queue.queue, queue.generation + 1);
+          db.prepare(`INSERT INTO fsrs_cards (queue, card_id, profile, due_ms, last_review_ms, memory)
+            VALUES (?, ?, ?, ?, ?, ?)`).run(queue.queue, queue.firstNew!.id, scheduleProfile,
+            card.dueMs, card.lastReviewMs, card.memory);
+          recordTutorialIntroduction(db, now);
+          return withTutorialReturn(db, currentTutorialQueue(db, now).snapshot, tutorialOrigin);
+        }
+
+        const deck = findDeck(db, source);
+        if (!deck) throw stale();
         const { queue, generation, snapshot, firstNew } = currentQueue(db, source, deck, now);
         if (snapshot.revision !== revision || snapshot.due_now !== 0 || !firstNew) throw stale();
+        const tutorial = source.kind === 'custom' && isTutorialDeck(db, source.deckId);
+        if (tutorial && remainingTutorialIntroductions(db, now) === 0) throw stale();
         const card = introduceCard(firstNew.id, now);
         advance(db, queue, generation + 1);
         db.prepare(`INSERT INTO fsrs_cards (queue, card_id, profile, due_ms, last_review_ms, memory)
           VALUES (?, ?, ?, ?, ?, ?)`).run(queue, firstNew.id, scheduleProfile, card.dueMs, card.lastReviewMs, card.memory);
-        return currentQueue(db, source, deck, now).snapshot;
+        if (tutorial) recordTutorialIntroduction(db, now);
+        return currentSnapshot(db, source, now);
       });
     },
     review(source: DueSource, input: DueReview) {
@@ -167,7 +309,9 @@ export function dueStudyRepository(directory: string, clock: () => Date) {
       if (source.kind === 'custom' && source.deckId !== deck_id) throw stale();
       const receipt = transact(false, db => {
         if (!schemaExists(db)) throw stale();
-        const queue = queueKey(source, deck_id);
+        if (source.kind === 'tutorial' && !isTutorialDeck(db, deck_id)) throw stale();
+        const queueSource: DueSource = source.kind === 'tutorial' ? { kind: 'custom', deckId: deck_id } : source;
+        const queue = queueKey(queueSource, deck_id);
         const previous = db.prepare(`SELECT card_id, rating, expected_revision, receipt_revision
           FROM fsrs_reviews WHERE queue = ? AND request_id = ?`).get(queue, request_id);
         if (previous) {
@@ -177,11 +321,24 @@ export function dueStudyRepository(directory: string, clock: () => Date) {
           return { request_id, revision: String(previous.receipt_revision) };
         }
 
-        const deck = findDeck(db, source);
+        const deck = findDeck(db, queueSource);
         if (!deck || deck.id !== deck_id) throw stale();
         const now = clock();
-        const { generation, snapshot, states } = currentQueue(db, source, deck, now);
-        if (snapshot.revision !== revision || snapshot.card?.id !== card_id) throw stale();
+        let generation: number;
+        let states: Map<string, SavedCard>;
+        if (source.kind === 'tutorial') {
+          const current = currentTutorialQueue(db, now);
+          const selected = current.queues.find(item => item.deck.id === deck_id);
+          if (current.snapshot.revision !== revision || current.snapshot.deck_id !== deck_id ||
+              current.snapshot.card?.id !== card_id || !selected) throw stale();
+          generation = selected.current.generation;
+          states = selected.current.states;
+        } else {
+          const current = currentQueue(db, queueSource, deck, now);
+          if (current.snapshot.revision !== revision || current.snapshot.card?.id !== card_id) throw stale();
+          generation = current.generation;
+          states = current.states;
+        }
         const state = states.get(card_id);
         if (!state || state.profile !== scheduleProfile) throw new Error('Unsupported saved scheduling profile.');
 

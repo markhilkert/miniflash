@@ -96,21 +96,57 @@ For manual rendering checks, open `/renderer-tests.html` while the local server 
 
 The optional two-profile Chromium acceptance test uses a sandboxed installed Chrome and Playwright-core (verified with 1.65.1). Set `FLASH_ME_CHROME` to the Chrome executable and `FLASH_ME_PLAYWRIGHT_MODULE` to the absolute path to Playwright-core's `index.mjs` in a separate temporary install, then run `mise exec -- node --test tests/browser-study.test.mjs`. The test starts and stops its own loopback server and uses fresh browser contexts plus synthetic temporary data, not your Cram history.
 
-### Private tutorial companion pilot
+### Private tutorial companions
 
-Flash Me will add the three **Pagecraft: row bytes** companion cards to the
-Due Today deck picker after the companion-enabled Tutorial Workbench completes
-its row codec Check. This integration is off by default. In the Flash Me process,
-set `FLASH_ME_TUTORIAL_ORIGIN` to the tutorial's exact web origin (scheme,
-host, and non-default port, without a slash). In a private Tailscale preview the
-tutorial origin must be a Tailscale HTTPS origin; for an isolated loopback demo,
-it must be an HTTP loopback origin. Use a separate study data directory for the
-pilot. See Tutorial Workbench's companion pilot instructions for the optional
-hosted reader build and runtime JSON. Never publish its runtime configuration.
+The built-in **Pagecraft: row bytes** companion pilot remains available when
+`FLASH_ME_TUTORIAL_ORIGIN` is set by itself. It adds the pilot deck after its
+supported row codec exercise completes. General course delivery requires both
+`FLASH_ME_TUTORIAL_ORIGIN` and `FLASH_ME_TUTORIAL_CATALOG_DIR` in the Flash Me
+process, alongside a separate study data directory.
 
-The only cross-origin request admitted is a tiny completion event for the
-supported tutorial exercise, and the private preview still requires the same
-pinned Tailscale account. The request sends two fixed identifiers, not answers,
-code, or lesson progress. Duplicate completion does not replace the deck or
-reset study history. This is a trusted personal tutorial integration, not a
-server-verifiable achievement system.
+Set `FLASH_ME_TUTORIAL_ORIGIN` to the exact tutorial web origin, including its
+scheme and host, with no trailing slash. A private Tailscale preview requires
+the tutorial's Tailscale HTTPS origin; local demos can use an HTTP loopback
+origin. Point `FLASH_ME_TUTORIAL_CATALOG_DIR` at a trusted directory outside
+the checkout and `static/`. Place one UTF-8 `<course_id>.json` file per course
+there. Each file is limited to 1 MiB and uses this strict schema:
+
+```json
+{
+  "version": 1,
+  "course_id": "lab-a",
+  "deck": "Lab A",
+  "sections": [
+    {
+      "chapter_id": "intro",
+      "section_id": "welcome",
+      "trigger": "manual",
+      "cards": [{ "id": "first", "front": "Question text", "back": "Answer text" }]
+    }
+  ]
+}
+```
+
+Only the requested catalog file is read when a completion arrives. Flash Me
+does not serve the catalog as a public asset. The browser sends only
+`course_id` and `section_id`. The server checks the configured origin and
+identity, finds the exact catalog section, and delivers its cards. Catalog
+updates can add cards to an earned section when it is explicitly delivered
+again. Keep existing card IDs and text stable. Use new IDs for rewritten cards.
+The same deck ID preserves scheduling, and an ID already used by a manual deck
+causes delivery to fail without replacing that deck.
+
+When a course deck is unlocked, Due Today offers the **All tutorials** queue.
+It reviews ready cards from each tutorial deck before introducing new ones,
+while each deck retains its existing FSRS schedule. The shared limit is ten
+new tutorial cards per UTC day across individual decks and **All tutorials**.
+The limit is stored with the study data and resets at 00:00 UTC. Ready reviews remain
+available when the limit is reached. Bundled and manually imported decks,
+Server study, and Cram keep their existing queues. A course deck can be opened
+directly with `/due#deck=tutorial-lab-a`; managed cards include a link back to
+their exact chapter and section.
+
+The private preview still requires the configured Tailscale identity and
+trusted ingress. The completion event contains no answers, code, or lesson
+progress and does not claim server-verifiable achievement. Never publish the
+runtime catalog or configuration.
