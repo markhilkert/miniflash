@@ -1123,8 +1123,11 @@ test('Due Today continues an active session, offers an early retry, and then wai
     await page.getByRole('button', { name: 'Resume session', exact: true }).click();
     await visible(page, '#due-status', 'Next review:');
     assert.equal(posts.filter(path => path.endsWith('/start')).length, 4, 'Resume does not start a new card');
-    await writeFile(clock, String(time + 59_000));
-    await page.clock.fastForward(59_000);
+    const beforeDue = time + 59_000;
+    const pageNow = await page.evaluate(() => Date.now());
+    assert.ok(pageNow < beforeDue, 'resume must finish before the next review deadline');
+    await writeFile(clock, String(beforeDue));
+    await page.clock.fastForward(beforeDue - pageNow);
     assert.equal((await queue()).card, null);
     assert.equal(await show.isVisible(), false);
     await writeFile(clock, String(time + 60_000));

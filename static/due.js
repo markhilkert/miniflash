@@ -495,11 +495,16 @@ window.addEventListener('pageshow', event => {
   if (event.persisted) refreshOnReturn();
 });
 
-void runAction(async () => {
-  await loadCatalog();
-  const requestedDeck = new URLSearchParams(window.location.hash.slice(1)).get('deck');
-  if (requestedDeck && Array.from(deckPicker.options).some(option => option.value === requestedDeck)) {
-    deckPicker.value = requestedDeck;
-  }
-  return loadSnapshot({ focus: false });
-});
+const requestedDeck = new URLSearchParams(window.location.hash.slice(1)).get('deck');
+if (requestedDeck) {
+  void runAction(async () => {
+    await loadCatalog();
+    if (Array.from(deckPicker.options).some(option => option.value === requestedDeck)) {
+      deckPicker.value = requestedDeck;
+    }
+    return loadSnapshot({ focus: false });
+  });
+} else {
+  void loadCatalog();
+  void runAction(() => loadSnapshot({ focus: false }));
+}
