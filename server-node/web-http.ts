@@ -105,6 +105,8 @@ export function registerWebRoutes(app: FastifyInstance, { studyEnabled, privateP
         { path: '/due-pacing.js', asset: 'due-pacing.js', type: js },
         { path: '/due-timer.js', asset: 'due-timer.js', type: js },
         { path: '/due-dialogs.js', asset: 'due-dialogs.js', type: js },
+        { path: '/due-revisions.js', asset: 'due-revisions.js', type: js },
+        { path: '/due-revisions.css', asset: 'due-revisions.css', type: css },
         { path: '/due-answer-feedback.js', asset: 'due-answer-feedback.js', type: js });
     }
     for (const { path, asset, type } of routes) {

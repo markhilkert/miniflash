@@ -1,7 +1,8 @@
 import { importStudyDeck, updateStudyDeckOption } from './study-deck.js';
 import { dueAnswerFeedback } from './due-answer-feedback.js';
 import { showIntervals, studyStatsDialog } from './due-pacing.js';
-import { addCard, browseDecks, changeRating } from './due-dialogs.js';
+import { cardEditor, browseDecks, changeRating, revisionNote } from './due-dialogs.js';
+import { reviseCards } from './due-revisions.js';
 import { studyTimer } from './due-timer.js';
 
 const element = name => document.getElementById('due-' + name);
@@ -13,6 +14,11 @@ const catalog = new Map();
 const addButton = element('add');
 const changeButton = element('change');
 const changeStatus = element('change-status');
+const flag = element('flag');
+const note = element('note');
+const flagStatus = element('flag-status');
+const revise = element('revise');
+const revisionCount = element('revision-count');
 const tutorialQueueButton = element('tutorial-queue');
 const importButton = element('import');
 const importFile = element('import-file');
@@ -59,6 +65,8 @@ let pausedDraft = null;
 // Keep an unconfirmed rating only in this tab, with its original URL and body.
 let pendingReview = null;
 let lastRating = null;
+let countRequest;
+let revising = false;
 let feedbackAvailable = false;
 const feedback = dueAnswerFeedback({
   panel: element('feedback-panel'), button: element('feedback'), status: element('feedback-status'),
@@ -111,6 +119,15 @@ function updateControls() {
   addButton.disabled = deckPicker.disabled || choosingDeck;
   changeButton.hidden = !lastRating || paused;
   changeButton.disabled = deckPicker.disabled || staleDraft || choosingDeck;
+  flag.disabled = deckPicker.disabled || choosingDeck || staleDraft || !snapshot?.edit_revision;
+  note.disabled = flag.disabled;
+  note.hidden = !snapshot?.flagged && !snapshot?.revision_note;
+  note.textContent = snapshot?.revision_note ? 'Edit note' : 'Add note';
+  flag.setAttribute('aria-pressed', String(Boolean(snapshot?.flagged)));
+  flag.querySelector('span').textContent = snapshot?.flagged ? 'Flagged' : snapshot?.revision_note ? 'Flag' : 'Flag for revision';
+  flag.title = snapshot?.flagged ? 'Remove flag (F)' : 'Save this card in Revise cards (F)';
+  revise.disabled = busy || loadingCatalog || choosingDeck || pendingReview !== null;
+  repeat.disabled = resume.disabled = busy;
   for (const button of [start, retry, early, browse]) button.disabled = busy;
   refresh.disabled = busy || pendingReview !== null;
   for (const button of [reveal, ...ratings]) button.disabled = busy || staleDraft;
@@ -124,8 +141,8 @@ function updateControls() {
   });
 }
 
-async function runAction(action) {
-  if (busy || paused) return;
+async function runAction(action, { allowPaused = false } = {}) {
+  if (busy || (paused && !allowPaused)) return;
   busy = true;
   updateControls();
   try {
@@ -152,6 +169,9 @@ function focusStudyContent(target, content) {
 
 function clearCard() {
   feedback.clear();
+  flagStatus.textContent = '';
+  countRequest?.abort();
+  revisionCount.hidden = true;
   cancelDueCheck();
   snapshot = null;
   staleDraft = false;
@@ -185,10 +205,31 @@ function showQueueStatus(next) {
   statusNotice.textContent = allDueOption.selected && !next.card ? when.trim() || pool : limit + ready + pool + when;
 }
 
+async function countRevisions() {
+  countRequest?.abort();
+  countRequest = new AbortController();
+  const { signal } = countRequest;
+  try {
+    const response = await serverRequest(duePath('/revisions/count'), { signal });
+    if (!response.ok) throw new Error();
+    const { count } = await response.json();
+    if (signal.aborted) return;
+    revisionCount.textContent = String(count);
+    revisionCount.hidden = !count;
+  } catch {
+    if (!signal.aborted) revisionCount.hidden = true;
+  }
+}
+
+function hasNewCardInBatch() {
+  return !snapshot.card && snapshot.new_remaining > 0 && newInBatch < Number(pace.value);
+}
+
 function showRest() {
   const available = snapshot.new_remaining > 0;
   const reviewsOnly = Number(pace.value) === 0;
   const batchDone = !reviewsOnly && newInBatch >= Number(pace.value);
+  if (!continueAfterReview || !canContinueStudy() || !hasNewCardInBatch()) void countRevisions();
   const offer = snapshot.earlyOffer;
   rest.hidden = false;
   start.hidden = !available || reviewsOnly;
@@ -330,9 +371,7 @@ function scheduleDueCheck() {
 async function continueStudy(focus) {
   if (!continueAfterReview || !snapshot || !canContinueStudy()) return focus;
   continueAfterReview = false;
-  if (!snapshot.card && snapshot.new_remaining > 0 && newInBatch < Number(pace.value)) {
-    return startCard({ automatic: true });
-  }
+  if (hasNewCardInBatch()) return startCard({ automatic: true });
   return focus;
 }
 
@@ -361,6 +400,7 @@ function updateOpenCard(next) {
     snapshot.new_remaining !== next.new_remaining || snapshot.next_due_at !== next.next_due_at ||
     snapshot.learn_ahead !== next.learn_ahead;
   snapshot = next;
+  flagStatus.textContent = '';
   staleDraft = false;
   showSourceDeck(next);
   if (!answerPanel.hidden) showIntervals(ratings, next.intervals_ms);
@@ -376,7 +416,7 @@ function retainStaleDraft(reason = 'This card or queue changed.') {
   return refresh;
 }
 
-async function refreshQueue({ holdDirty = false, switching = false } = {}) {
+async function refreshQueue({ holdDirty = false, switching = false, readOnly = false } = {}) {
   try {
     if (allDueOption.selected && !catalog.size) await loadCatalog();
     const next = await readSnapshot();
@@ -395,7 +435,7 @@ async function refreshQueue({ holdDirty = false, switching = false } = {}) {
     const focus = showSnapshot(next, { acceptEarly: resumeDraft });
     if (resumeDraft) draft.value = pausedDraft.text;
     pausedDraft = null;
-    return continueStudy(focus);
+    return readOnly ? focus : continueStudy(focus);
   } catch {
     if (switching && snapshot?.card) {
       if (draft.value !== '') return retainStaleDraft('Could not load the selected deck.');
@@ -546,6 +586,82 @@ async function submitReview() {
   return retry;
 }
 
+function revisionReference() {
+  return { deck_id: snapshot.deck_id, card_id: snapshot.card.id, revision: snapshot.edit_revision };
+}
+
+note.addEventListener('click', () => {
+  if (note.disabled || note.hidden || !snapshot?.card) return;
+  void runAction(async () => {
+    const result = await revisionNote(post, duePath('/revisions'), revisionReference(), snapshot.revision_note);
+    if (result?.saved) {
+      snapshot.edit_revision = result.saved.edit_revision;
+      snapshot.revision_note = result.saved.revision_note;
+      flagStatus.textContent = '';
+    } else if (result) return refreshQueue({ holdDirty: true, readOnly: true });
+    return snapshot.flagged || snapshot.revision_note ? note : flag;
+  });
+});
+
+function toggleFlag(focus) {
+  if (flag.disabled || !snapshot?.card) return;
+  const action = snapshot.flagged ? 'unflag' : 'flag';
+  const body = JSON.stringify({ ...revisionReference(), action });
+  void runAction(async () => {
+    flagStatus.textContent = '';
+    try {
+      const response = await post({ path: duePath('/revisions'), body });
+      if (response.status === 409) {
+        const previous = snapshot;
+        const target = await refreshQueue({ holdDirty: true, readOnly: true });
+        if (sameAttempt(previous, snapshot) && !staleDraft && snapshot.flagged !== (action === 'flag')) {
+          flagStatus.textContent = 'This card changed. Check the flag and try again.';
+        }
+        return target ?? focus;
+      }
+      if (!response.ok) throw new Error();
+      const result = await response.json();
+      if (result.action !== action || !result.edit_revision) throw new Error();
+      snapshot.flagged = result.flagged;
+      snapshot.edit_revision = result.edit_revision;
+      snapshot.revision_note = result.revision_note;
+    } catch {
+      flagStatus.textContent = 'Could not confirm the flag. Tap again to retry.';
+    }
+    return focus;
+  });
+}
+
+flag.addEventListener('click', () => toggleFlag(flag));
+
+revise.addEventListener('click', () => {
+  if (revise.disabled) return;
+  void runAction(async () => {
+    revising = true;
+    timer.setRunning(false);
+    cancelDueCheck();
+    function deckChanged(id) {
+      if (lastRating?.receipt.deck_id === id && currentSource().source !== 'bundled') lastRating = null;
+    }
+    try {
+      await reviseCards({
+        source: currentSource(), title: queueName(), request: serverRequest, post,
+        decks: [...catalog.values()], onDeckChange: deckChanged,
+        onCopy(deck) {
+          registerDeck(deck);
+          deckChanged(deck.deck_id);
+        },
+      });
+    } finally {
+      revising = false;
+      timer.setRunning(!paused && document.visibilityState === 'visible');
+    }
+    if (paused) void countRevisions();
+    else await refreshQueue({ holdDirty: true, readOnly: true });
+    return revise;
+  }, { allowPaused: true });
+});
+
 statsButton.addEventListener('click', () => {
   void showStats(duePath('/stats'), queueName());
 });
@@ -574,7 +690,7 @@ browse.addEventListener('click', () => {
 addButton.addEventListener('click', () => {
   if (addButton.disabled) return;
   void runAction(async () => {
-    const result = await addCard([...catalog.values()], deckPicker.value, post);
+    const result = await cardEditor({ decks: [...catalog.values()], currentDeck: deckPicker.value, post });
     if (!result) return addButton;
     if (!result.saved) {
       importNotice.textContent = result.conflict ? 'Card not added.' : 'Could not confirm the save. Check the deck before adding again.';
@@ -720,6 +836,7 @@ function pauseSession() {
   }
   clearCard();
   stop.hidden = true;
+  void countRevisions();
   resume.hidden = false;
   if (timer.expired) {
     rest.hidden = false;
@@ -736,7 +853,7 @@ function pauseSession() {
 }
 
 function resumeSession(another) {
-  if (!paused) return;
+  if (!paused || busy) return;
   if (another) timer.restart();
   else if (timer.expired) timer.clear();
   else timer.setRunning(document.visibilityState === 'visible');
@@ -761,7 +878,13 @@ element('timer-dialog').addEventListener('close', () => {
 document.addEventListener('keydown', event => {
   if (event.defaultPrevented || event.repeat || event.isComposing || event.altKey || event.ctrlKey ||
       event.metaKey || event.shiftKey || busy || staleDraft || card.hidden || pendingReview ||
-      event.target.closest('input, select, textarea, button, a, summary, dialog, [contenteditable]')) return;
+      event.target.closest('input, select, textarea, a, summary, dialog, [contenteditable]')) return;
+  if (event.key.toLowerCase() === 'f' && !flag.disabled) {
+    event.preventDefault();
+    toggleFlag(event.target);
+    return;
+  }
+  if (event.target.closest('button')) return;
   const button = event.key === ' ' ? reveal : ratings.find(item => item.getAttribute('aria-keyshortcuts') === event.key);
   if (button && !button.hidden && !button.disabled) {
     event.preventDefault();
@@ -770,7 +893,7 @@ document.addEventListener('keydown', event => {
 });
 
 document.addEventListener('visibilitychange', () => {
-  timer.setRunning(!paused && document.visibilityState === 'visible');
+  timer.setRunning(!paused && !revising && document.visibilityState === 'visible');
   if (document.visibilityState === 'visible') refreshOnReturn();
   else cancelDueCheck();
 });
@@ -779,7 +902,7 @@ window.addEventListener('pagehide', () => {
   cancelDueCheck();
 });
 window.addEventListener('pageshow', event => {
-  timer.setRunning(!paused && document.visibilityState === 'visible');
+  timer.setRunning(!paused && !revising && document.visibilityState === 'visible');
   if (event.persisted) refreshOnReturn();
 });
 

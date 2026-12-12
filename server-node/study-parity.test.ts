@@ -402,7 +402,8 @@ test('private Serve preview admits only the configured TLS and owner identity en
     const matching = { host, 'x-forwarded-host': host, 'x-forwarded-proto': 'https',
       'tailscale-user-login': login };
     assert.equal((await send(port, '/due')).code, 403);
-    for (const asset of ['/miniflash.webmanifest', '/miniflash-180.png', '/miniflash-192.png', '/miniflash-512.png', '/miniflash.svg', '/due-timer.js']) {
+    for (const asset of ['/miniflash.webmanifest', '/miniflash-180.png', '/miniflash-192.png', '/miniflash-512.png',
+      '/miniflash.svg', '/due-timer.js', '/due-revisions.js', '/due-revisions.css']) {
       assert.equal((await send(port, asset)).code, 403);
       assert.equal((await send(port, asset, { headers: matching })).code, 200);
     }

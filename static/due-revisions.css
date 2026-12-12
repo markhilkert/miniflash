@@ -1,0 +1,129 @@
+.due-question-label, #due-flag, #due-revise {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.due-question-label { flex-wrap: wrap; gap: 2px; margin: -12px -9px -8px 0 }
+.due-question-label .eyebrow { margin-right: auto }
+#due-note { padding: 8px; color: var(--green); min-height: 44px; font-weight: 600 }
+#due-note-dialog { max-width: 440px }
+#due-note-dialog textarea:focus-visible { outline: 2px solid var(--green); outline-offset: 2px }
+#due-revisions-note { display: flex; gap: 8px; align-items: center; margin-bottom: 12px }
+#due-revisions-note-text { min-width: 0; flex: 1 }
+#due-revisions #due-revisions-note-text:not(:empty), #due-editor-reminder {
+  margin: 0;
+  border-left: 3px solid #bd824a;
+  padding: 5px 10px;
+  color: #70431c;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+#due-revisions-edit-note { flex: none; font-size: 13px; font-weight: 600 }
+#due-revisions-note-text:empty + #due-revisions-edit-note { margin-right: auto; margin-left: -9px }
+#due-flag { min-height: 44px; color: var(--green); font-weight: 600; padding: 8px 10px }
+#due-flag[aria-pressed="true"] { color: #864519; background: #f8ecdb }
+#due-flag[aria-pressed="true"] svg { fill: #e9b577 }
+#due-flag-status { margin: 8px 0; color: #864519; font-size: 13px }
+#due-flag-status:empty, #due-revisions p:empty { margin: 0 }
+#due-revise { font-size: 13px; font-weight: 600; padding: 8px 12px }
+#due-revision-count {
+  padding: 3px 7px;
+  min-width: 23px;
+  border-radius: 14px;
+  background: var(--green);
+  color: white;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+#due-revisions {
+  max-width: 570px;
+  margin-block-start: max(16px, 8dvh);
+  max-height: calc(100dvh - max(16px, 8dvh) - 16px);
+  padding-top: 0;
+  scroll-padding: 76px 0;
+}
+#due-revisions .due-title {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--paper);
+  padding: 18px 0 14px;
+}
+#due-revisions-title { flex: 1; margin: 0; font-size: 23px }
+#due-revisions :is(input, select):focus-visible { outline: 2px solid var(--green); outline-offset: 2px }
+#due-revisions :is(#due-revisions-message, #due-revisions-empty) { font-size: 14px; color: #30543f }
+#due-revisions-message:not(:empty) { margin: 0 0 14px; padding: 10px 14px; border-radius: 8px; background: #e5eddf }
+#due-revisions #due-revisions-message.error { background: #f8ecdb; color: #864519 }
+#due-revisions-empty:not(:empty) { text-align: center; margin: 14px 0 0; padding: 22px; border: 1px dashed #bacab7; border-radius: 12px }
+#due-revisions p { margin: 12px 0; font-size: 13px; overflow-wrap: anywhere }
+#due-revisions .content p { color: inherit; font-size: inherit; margin: .65em 0 }
+#due-revisions .content > :first-child { margin-top: 0 }
+#due-revisions .content > :last-child { margin-bottom: 0 }
+.revision-filters { display: flex; flex-wrap: wrap; gap: 10px }
+#due-revisions-scope { flex: 1 1 180px; min-width: 0 }
+.revision-filters [role="group"] { display: flex; flex: 1 0 auto; gap: 2px; padding: 3px; border-radius: 10px; background: #e6ebdf }
+.revision-filters button { flex: 1 0 auto; padding: 8px 12px; font-size: 13px; font-weight: 600; color: #30543f; background: transparent }
+.revision-filters button[aria-pressed="true"] { background: var(--green); color: white }
+#due-revisions-list { list-style: none; margin: 0 -4px; padding: 4px; max-height: 48dvh; overflow-y: auto; overscroll-behavior: contain }
+#due-revisions-list:not(:empty) { margin-top: 10px }
+#due-revisions-list li + li { margin-top: 8px }
+#due-revisions-list button {
+  display: grid;
+  gap: 6px;
+  width: 100%;
+  padding: 14px 38px 14px 16px;
+  text-align: left;
+  border: 1px solid #ccd6c6;
+  background: #fffef9;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+  position: relative;
+}
+#due-revisions-list button::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  right: 19px;
+  width: 7px;
+  height: 7px;
+  border: solid var(--green);
+  border-width: 1.5px 1.5px 0 0;
+  transform: translateY(-50%) rotate(45deg);
+}
+#due-revisions-list button:hover { background: #f3f6ed; border-color: #839e7c }
+#due-revisions-list button:focus-visible { outline-offset: 0 }
+#due-revisions-list strong { font-size: 16px; font-weight: 600; line-height: 1.45 }
+#due-revisions-list span, #due-revisions-deck { color: var(--green); font-weight: 600; font-size: 13px; overflow-wrap: anywhere }
+#due-revisions-list small { font-size: 12px; font-weight: 500; color: #526b58 }
+#due-revisions-list .flagged { color: #864519 }
+#due-revisions-more, #due-revisions-reload { width: 100%; margin-top: 10px }
+
+#due-revisions #due-revisions-reason { margin: 4px 0 12px; color: #69472d }
+.revision-content { background: #fffef9; border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px }
+.revision-content .eyebrow { color: #526c5a; font-size: 10px }
+.revision-content .content + .eyebrow { border-top: 1px solid var(--line); padding-top: 16px; margin-top: 16px }
+.revision-content .content { padding: 0; border: 0; margin-top: 6px }
+.revision-content .content pre, .revision-content .content pre code { white-space: pre }
+#due-revisions-recent { margin-top: 6px; color: #425b4e; font-size: 13px }
+#due-revisions-recent summary { cursor: pointer; font-weight: 600; min-height: 44px; padding: 12px 0 }
+#due-revisions-history { list-style: none; margin: 0; padding: 0 }
+#due-revisions-history li { display: flex; justify-content: space-between; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--line) }
+.revision-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px }
+.revision-actions .primary { font-weight: 600; padding: 12px 16px; font-size: 14px }
+#due-revisions-archive { margin-left: auto; color: #864519 }
+#due-revisions-confirm { background: #864519 }
+#due-editor-note { overflow-wrap: anywhere }
+
+@media (max-width: 480px) {
+  #due-revisions { width: calc(100% - 24px); padding: 0 14px 16px; margin-block-start: 12px; max-height: calc(100dvh - 24px) }
+  #due-revisions .due-title { gap: 6px; padding: 10px 0 }
+  #due-revisions-title { font-size: 20px }
+  #due-revisions-back { padding: 6px 4px; margin-right: 4px; font-size: 13px }
+  #due-revisions-close { padding: 8px 10px }
+  .revision-content { padding: 14px }
+  .revision-actions button { flex: auto }
+  #due-revisions-archive { margin-left: 0 }
+  #due-revisions-list { max-height: 42dvh }
+  #due-editor .dialog-actions button { padding: 10px 13px }
+}

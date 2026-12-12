@@ -10,6 +10,7 @@
   <link rel="apple-touch-icon" href="/miniflash-180.png" sizes="180x180">
   <title>Due Today · MiniFlash</title>
   <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/due-revisions.css">
 </head>
 <body class="due-page">
   <div class="shell">
@@ -73,7 +74,17 @@
       </div>
       <section class="card" id="due-card" aria-label="Study card" hidden>
         <div id="due-from" hidden></div>
-        <div class="eyebrow">QUESTION</div>
+        <div class="due-question-label">
+          <span class="eyebrow">QUESTION</span>
+          <button type="button" class="quiet" id="due-note" aria-haspopup="dialog" hidden>Add note</button>
+          <button type="button" class="quiet" id="due-flag" aria-label="Flag for revision" aria-pressed="false" aria-keyshortcuts="f" disabled>
+            <svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true">
+              <path d="M4 18V3c4-3 8 3 13 0v9c-5 3-9-3-13 0"/>
+            </svg>
+            <span>Flag for revision</span>
+          </button>
+        </div>
+        <p id="due-flag-status" role="status"></p>
         <div class="content" id="due-question"></div>
         <div class="due-draft">
           <label for="due-draft">Your answer</label>
@@ -121,6 +132,7 @@
         <button type="button" id="due-stop" class="quiet">Stop session</button>
         <button type="button" id="due-repeat" class="small" hidden></button>
         <button type="button" id="due-resume" class="primary" hidden>Resume session</button>
+        <button type="button" id="due-revise" class="quiet" aria-haspopup="dialog" disabled>Revise cards <span id="due-revision-count" hidden></span></button>
       </div>
       <p class="due-storage">Due Today saves cards and ratings on this server. Cram keeps a separate library in your browser.</p>
     </main>
@@ -152,10 +164,79 @@
     <ul id="due-library-list"></ul>
     <p id="due-library-limit" hidden>Tutorial decks share one daily limit for new cards. It resets at 00:00 UTC.</p>
   </dialog>
+  <dialog id="due-revisions" class="due-dialog" aria-labelledby="due-revisions-title">
+    <div class="due-title">
+      <button type="button" id="due-revisions-back" class="quiet" hidden>← List</button>
+      <h2 id="due-revisions-title">Revise cards</h2>
+      <button type="button" id="due-revisions-close" class="small" autofocus>Close</button>
+    </div>
+    <p id="due-revisions-message" role="status"></p>
+    <div id="due-revisions-browser">
+      <div class="revision-filters">
+        <select id="due-revisions-scope" aria-label="Decks to revise"></select>
+        <div role="group" aria-label="Card list">
+          <button type="button" id="due-revisions-active" aria-pressed="true">To revise</button>
+          <button type="button" id="due-revisions-archived" aria-pressed="false">Archived</button>
+        </div>
+      </div>
+      <p id="due-revisions-help"></p>
+      <input id="due-revisions-search" type="search" autocomplete="off" spellcheck="false" aria-label="Search questions or decks" placeholder="Search questions or decks">
+      <p id="due-revisions-empty" role="status"></p>
+      <ul id="due-revisions-list"></ul>
+      <button type="button" id="due-revisions-more" class="small" hidden>Show more</button>
+      <button type="button" id="due-revisions-reload" class="small" hidden>Try again</button>
+    </div>
+    <div id="due-revisions-detail" hidden>
+      <div id="due-revisions-deck"></div>
+      <p id="due-revisions-reason"></p>
+      <div id="due-revisions-note" hidden>
+        <p id="due-revisions-note-text"></p>
+        <button type="button" class="quiet" id="due-revisions-edit-note" aria-haspopup="dialog">Edit note</button>
+      </div>
+      <div class="revision-content">
+        <div class="eyebrow">QUESTION</div>
+        <div class="content" id="due-revisions-question"></div>
+        <div class="eyebrow">ANSWER</div>
+        <div class="content" id="due-revisions-answer"></div>
+      </div>
+      <details id="due-revisions-recent">
+        <summary>Recent ratings</summary>
+        <ol id="due-revisions-history"></ol>
+      </details>
+      <p id="due-revisions-hint"></p>
+      <div class="revision-actions" id="due-revisions-actions">
+        <button type="button" class="primary" id="due-revisions-rewrite" aria-haspopup="dialog">Rewrite card</button>
+        <button type="button" class="small" id="due-revisions-keep">Keep as is</button>
+        <button type="button" class="quiet" id="due-revisions-archive">Archive</button>
+        <button type="button" class="primary" id="due-revisions-restore">Restore card</button>
+      </div>
+      <div class="revision-actions" id="due-revisions-confirmation" hidden>
+        <button type="button" class="small" id="due-revisions-cancel">Cancel</button>
+        <button type="button" class="primary" id="due-revisions-confirm">Confirm archive</button>
+      </div>
+    </div>
+  </dialog>
+  <dialog id="due-note-dialog" class="due-dialog" aria-labelledby="due-note-title">
+    <form autocomplete="off">
+      <h2 id="due-note-title">Revision note</h2>
+      <fieldset>
+        <label>What needs work?
+          <textarea id="due-note-text" maxlength="400" rows="4" placeholder="For example, specify which city the question refers to."></textarea>
+        </label>
+      </fieldset>
+      <p>Saved on this server with the original card, even after you clear the flag. Save a blank note to remove it.</p>
+      <p role="status"></p>
+      <div class="dialog-actions">
+        <button type="button" class="quiet">Cancel</button>
+        <button type="submit" class="primary">Save note</button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="due-editor" class="due-dialog" aria-labelledby="due-editor-title">
     <form autocomplete="off">
       <h2 id="due-editor-title">Add card</h2>
-      <p>Save a Markdown card on this server.</p>
+      <p id="due-editor-note">Save a Markdown card on this server.</p>
+      <p id="due-editor-reminder" hidden></p>
       <fieldset>
         <label id="due-target-field">Save to
           <select id="due-target"></select>

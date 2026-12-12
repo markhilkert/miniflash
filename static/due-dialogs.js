@@ -1,7 +1,8 @@
 import { intervalLabel } from './due-pacing.js';
 
 const element = name => document.getElementById('due-' + name);
-const names = { wrong: 'Wrong', hard: 'Hard', medium: 'Medium', easy: 'Easy' };
+export const names = { wrong: 'Wrong', hard: 'Hard', medium: 'Medium', easy: 'Easy' };
+export const searchText = value => value.toLocaleLowerCase().normalize('NFD').replace(/\p{Mark}/gu, '');
 
 export function browseDecks(request, path) {
   const dialog = element('library');
@@ -11,7 +12,6 @@ export function browseDecks(request, path) {
   const controller = new AbortController();
   const { signal } = controller;
   const priority = deck => deck.due_now ? 0 : deck.new_remaining ? 1 : 2;
-  const searchText = value => value.toLocaleLowerCase().normalize('NFD').replace(/\p{Mark}/gu, '');
   let selected;
   let decks = [];
 
@@ -122,6 +122,11 @@ function saveDialog({ dialog, makeRequest, post, conflict, retryLabel }) {
         result = { conflict: true };
         report(conflict);
         cancel.textContent = 'Close';
+        // Keep a conflicting rewrite selectable so it can be copied before closing.
+        if (fields.querySelector('textarea')) {
+          fields.disabled = false;
+          for (const field of fields.querySelectorAll('textarea')) field.readOnly = true;
+        }
         return;
       }
       if (response.status >= 400 && response.status < 500 && ![408, 425, 429].includes(response.status)) {
@@ -152,11 +157,36 @@ function saveDialog({ dialog, makeRequest, post, conflict, retryLabel }) {
   });
 }
 
-function renderSide(content, format = 'markdown') {
+export function renderSide(content, format = 'markdown') {
   return CardRenderer.renderText(content, format, { explicitCode: true });
 }
 
-export async function addCard(decks, currentDeck, post) {
+export function revisionNote(post, path, ref, note) {
+  const field = element('note-text');
+  field.readOnly = false;
+  field.value = note ?? '';
+  const result = saveDialog({
+    dialog: element('note-dialog'), post, retryLabel: 'Retry save',
+    conflict: 'The card changed. Copy your note before closing, then reopen the card.',
+    makeRequest: () => ({ path, body: { ...ref, action: 'note', note: field.value.trim() } }),
+  });
+  field.focus();
+  return result;
+}
+
+export async function cardEditor({ decks = [], currentDeck, post, original, replacement }) {
+  const dialog = element('editor');
+  const format = original?.content_format ?? 'markdown';
+  const kind = format === 'html' ? 'HTML' : 'Markdown';
+  const reminder = element('editor-reminder');
+  reminder.hidden = !original?.note;
+  reminder.textContent = original?.note ?? '';
+  element('editor-title').textContent = replacement ? 'Rewrite card' : original ? 'Make a copy' : 'Add card';
+  element('editor-note').textContent = replacement
+    ? 'Edit the ' + kind + ' below. The original keeps its history in Archived. The new card starts with a fresh schedule.'
+    : original ? 'Save an editable ' + kind + ' copy to a personal deck. The original stays in place.'
+      : 'Save a Markdown card on this server.';
+  dialog.querySelector('[type="submit"]').textContent = replacement ? 'Archive and replace' : original ? 'Save copy' : 'Save card';
   const target = element('target');
   const name = element('name');
   const front = element('front');
@@ -164,18 +194,23 @@ export async function addCard(decks, currentDeck, post) {
   const preview = element('preview');
   const frontPreview = element('preview-front');
   const backPreview = element('preview-back');
+  front.readOnly = back.readOnly = false;
+  front.value = original?.front ?? '';
+  back.value = original?.back ?? '';
+  const initialFront = front.value;
+  const initialBack = back.value;
   const editable = decks.filter(deck => !deck.tutorial);
   target.replaceChildren(new Option('Create a new deck', ''), ...editable.map(deck => new Option(deck.deck, deck.deck_id)));
   element('target-field').hidden = !editable.length;
   if (editable.some(deck => deck.deck_id === currentDeck)) target.value = currentDeck;
   target.onchange = () => {
-    element('name-field').hidden = name.disabled = Boolean(target.value);
+    element('name-field').hidden = name.disabled = Boolean(replacement || target.value);
   };
   target.onchange();
   function refreshPreview() {
     if (!preview.open) return;
-    frontPreview.replaceChildren(renderSide(front.value));
-    backPreview.replaceChildren(renderSide(back.value));
+    frontPreview.replaceChildren(renderSide(front.value, format));
+    backPreview.replaceChildren(renderSide(back.value, format));
   }
   front.oninput = back.oninput = refreshPreview;
   preview.ontoggle = () => {
@@ -183,27 +218,39 @@ export async function addCard(decks, currentDeck, post) {
     if (preview.open) preview.scrollIntoView({ block: 'nearest' });
   };
   const result = saveDialog({
-    dialog: element('editor'), post, retryLabel: 'Retry save',
-    conflict: 'This deck could not accept the card. Copy your text before closing.',
+    dialog, post, retryLabel: 'Retry save',
+    conflict: replacement ? 'This card or deck changed. Copy your text before closing, then reopen the card.'
+      : 'This deck could not accept the card. Copy your text before closing.',
     makeRequest() {
-      if (!target.value && !name.value.trim()) return { error: 'Enter a name for the new deck.' };
+      if (!name.disabled && !name.value.trim()) return { error: 'Enter a name for the new deck.' };
       for (const [side, label] of [[front, 'question'], [back, 'answer']]) {
-        const fragment = renderSide(side.value);
+        const fragment = renderSide(side.value, format);
         if (!fragment.textContent.trim() && !fragment.querySelector('img, audio')) {
           return { error: 'Enter a visible ' + label + '.' };
         }
       }
-      const card = { id: crypto.randomUUID(), front: front.value, back: back.value, content_format: 'markdown' };
+      if (replacement) {
+        if (front.value === initialFront && back.value === initialBack) return { error: 'Change the question or answer first.' };
+        // Textareas normalize line endings. Keep the untouched side byte-for-byte.
+        return { path: replacement.path, body: {
+          ...replacement.ref, action: 'replace',
+          front: front.value === initialFront ? original.front : front.value,
+          back: back.value === initialBack ? original.back : back.value,
+        } };
+      }
+      const card = { id: crypto.randomUUID(), front: front.value, back: back.value, content_format: format };
       const deck = target.value ? { deck_id: target.value } : { deck_id: crypto.randomUUID(), deck: name.value.trim() };
       return { path: '/api/srs/decks', body: { ...deck, cards: [card] } };
     },
   });
-  (target.value ? front : name).focus();
+  (name.disabled ? front : name).focus();
   try {
     return await result;
   } finally {
     preview.ontoggle = front.oninput = back.oninput = target.onchange = null;
     preview.open = false;
+    target.replaceChildren();
+    reminder.textContent = '';
     frontPreview.replaceChildren();
     backPreview.replaceChildren();
   }
