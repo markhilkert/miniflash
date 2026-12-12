@@ -520,6 +520,393 @@ test('Due Today imports directly, reveals keyboard-accessible rating guidance, a
   }
 });
 
+async function dueTestPage(t, time) {
+  const { chromium } = await import(pathToFileURL(process.env.FLASH_ME_PLAYWRIGHT_MODULE).href);
+  const scratch = await mkdtemp(join(tmpdir(), 'miniflash-due-'));
+  t.after(() => rm(scratch, { recursive: true, force: true }));
+  const clock = time === undefined ? undefined : join(scratch, 'clock');
+  if (clock) await writeFile(clock, String(time));
+  const server = await start(join(scratch, 'study'), 0, undefined, clock);
+  t.after(() => server.stop());
+  const origin = 'http://127.0.0.1:' + server.port;
+  const browser = await chromium.launch({ executablePath: process.env.FLASH_ME_CHROME, headless: true,
+    chromiumSandbox: true, args: ['--disable-background-networking'] });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 320, height: 640 }, serviceWorkers: 'block' });
+  page.setDefaultTimeout(4000);
+  await page.route('**/*', route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
+  return { page, browser, origin, clock };
+}
+
+test('Due Today previews real intervals, pauses at the new-card limit and reports delayed recall', { timeout: 35000 }, async t => {
+  const now = Date.parse('2026-08-19T12:00:00Z');
+  const { page, origin, clock } = await dueTestPage(t, now);
+  const posts = [];
+  page.on('request', request => {
+    if (request.method() === 'POST') posts.push(new URL(request.url()).pathname);
+  });
+  // A fast phone clock must not turn the foreground check into an immediate, premature read.
+  await page.clock.install({ time: new Date(now) });
+  await page.clock.pauseAt(new Date(now + 3_600_000));
+  await page.goto(origin + '/');
+  await page.getByRole('link', { name: /Due Today/ }).click();
+  const pace = page.getByLabel('New cards', { exact: true });
+  const begin = page.locator('#due-start');
+  await begin.waitFor();
+  assert.equal(await pace.inputValue(), '5');
+  await pace.selectOption('0');
+  assert.equal(await begin.isVisible(), false);
+  await pace.selectOption('1');
+  await begin.click();
+  const reveal = page.locator('#due-reveal');
+  await reveal.waitFor();
+  await page.keyboard.press('1');
+  assert.equal(await page.locator('#due-answer').isVisible(), false);
+  await page.keyboard.press('Space');
+  await visible(page, '#due-wrong small', '1 min');
+  await visible(page, '#due-hard small', '5.5 min');
+  await visible(page, '#due-medium small', '10 min');
+  await visible(page, '#due-easy small', '54 days');
+  assert.equal(await page.evaluate(() => {
+    const bottom = document.querySelector('[data-due-rating="easy"]').getBoundingClientRect().bottom;
+    return document.documentElement.scrollWidth <= innerWidth && bottom <= innerHeight;
+  }), true, 'rating actions fit the narrow viewport on reveal');
+  const draft = page.getByLabel('Your answer');
+  await draft.press('4');
+  assert.equal(await draft.inputValue(), '4');
+  await page.locator('#due-answer').focus();
+  await page.keyboard.press('Shift+3');
+  assert.equal(posts.length, 1);
+  await page.keyboard.press('3');
+  await visible(page, '#due-rest-title', 'Batch complete');
+  await visible(page, '#due-countdown', 'Next review in 10:00');
+  await visible(page, '#due-count', '1 rated');
+  assert.equal(await begin.textContent(), 'Start next batch');
+  const stats = page.getByRole('button', { name: 'Study stats' });
+  await stats.click();
+  await visible(page, '#due-recall', 'No reviews after a 24-hour gap');
+  assert.equal(await page.locator('#due-comparison').isVisible(), false);
+  await visible(page, '#due-forecast', '1 more scheduled');
+  assert.equal(await page.locator('#due-days li').count(), 7);
+  assert.equal(await page.locator('#due-stats-dialog').evaluate(node => node.scrollWidth <= node.clientWidth), true);
+  await page.keyboard.press('Escape');
+  assert.deepEqual(posts, ['/api/srs/due/start', '/api/srs/due/reviews']);
+  await pace.selectOption('0');
+  await writeFile(clock, String(now + 600_000));
+  await page.clock.fastForward(601_000);
+  await reveal.waitFor();
+  await reveal.click();
+  await visible(page, '#due-medium small', '10 days');
+  await page.keyboard.press('3');
+  await visible(page, '#due-count', '2 rated');
+  assert.equal(await begin.isVisible(), false);
+  const queue = await (await page.request.get(origin + '/api/srs/due?source=bundled')).json();
+  const next = Date.parse(queue.next_due_at);
+  await writeFile(clock, String(next));
+  await page.clock.setSystemTime(new Date(next + 3_600_000));
+  await page.locator('#due-refresh').click();
+  await reveal.click();
+  await visible(page, '#due-wrong small', '10 min');
+  await page.keyboard.press('1');
+  await visible(page, '#due-count', '3 rated');
+  await stats.click();
+  await visible(page, '#due-recall', '0% · 0 of 1 recalled');
+  await visible(page, '#due-observed + span', '0%');
+  await visible(page, '#due-predicted + span', '90%');
+  await visible(page, '#due-comparison-note', '0 reviews were at least a day late');
+  await visible(page, '#due-forecast', '1 more scheduled');
+  assert.equal(posts.filter(path => path.endsWith('/start')).length, 1, 'review-only sessions never add a card');
+});
+
+test('Due Today timers count visible time, protect drafts and pause before another automatic start', { timeout: 35000 }, async t => {
+  const { page, origin } = await dueTestPage(t);
+  const writes = [];
+  page.on('request', request => {
+    if (request.method() === 'POST') writes.push(new URL(request.url()).pathname.split('/').pop());
+  });
+  const due = id => page.locator('#due-' + id);
+  const ready = () => page.locator('#due-timer:enabled').waitFor();
+  const chooseTimer = async minutes => {
+    await due('timer').click();
+    await page.locator('#due-timer-dialog [value="' + minutes + '"]').click();
+    await visible(page, '#due-timer-label', minutes ? minutes + ':00' : 'Timer');
+  };
+  const visibility = value => page.evaluate(visibilityState => {
+    Object.defineProperty(document, 'visibilityState', { value: visibilityState, configurable: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, value);
+  await page.clock.install({ time: new Date('2026-07-02T10:00:00Z') });
+  await page.clock.pauseAt(new Date('2026-07-02T10:00:10Z'));
+  await page.goto(origin + '/due');
+  await due('start').click();
+  await due('draft').fill('A local answer in progress');
+  await chooseTimer(2);
+  assert.equal(await due('deck').isVisible(), false);
+  await due('options-toggle').click();
+  assert.equal(await due('deck').isVisible(), true);
+  await due('options-toggle').click();
+  await page.clock.fastForward(30_000);
+  await visible(page, '#due-timer-label', '1:30');
+  await visibility('hidden');
+  await page.clock.fastForward(300_000);
+  await visibility('visible');
+  await ready();
+  await visible(page, '#due-timer-label', '1:30');
+  await due('stop').click();
+  await page.clock.fastForward(120_000);
+  await due('resume').click();
+  await ready();
+  await visible(page, '#due-timer-label', '1:30');
+  await page.clock.fastForward(90_000);
+  await visible(page, '#due-time-note', 'Finish this card');
+  assert.equal(await due('draft').inputValue(), 'A local answer in progress');
+  assert.equal(await due('answer').isVisible(), false);
+  assert.deepEqual(writes, ['start']);
+  await due('reveal').click();
+  await page.getByRole('button', { name: 'Easy', exact: true }).click();
+  await visible(page, '#due-rest-title', '2-minute session complete');
+  await visible(page, '#due-rest-note', '1 rating recorded');
+  assert.equal(await due('card').isVisible(), false);
+  assert.deepEqual(writes, ['start', 'reviews']);
+  await due('repeat').click();
+  await ready();
+  await visible(page, '#due-timer-label', '2:00');
+  await chooseTimer(0);
+  await chooseTimer(30);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await due('start').click();
+  await due('reveal').click();
+  await page.clock.fastForward(1_799_000);
+  await visible(page, '#due-timer-label', '0:01');
+  const rating = page.getByRole('button', { name: 'Easy', exact: true });
+  const before = await rating.boundingBox();
+  await page.clock.fastForward(1000);
+  await visible(page, '#due-time-note', 'Finish this card');
+  assert.deepEqual(await rating.boundingBox(), before, 'time-up notice must not move the grading controls');
+  await chooseTimer(2);
+  await page.clock.fastForward(119_000);
+  let release;
+  const wait = new Promise(resolve => { release = resolve; });
+  let received;
+  const accepted = new Promise(resolve => { received = resolve; });
+  await page.route('**/api/srs/due/reviews?*', async route => {
+    const response = await route.fetch();
+    received(response.status());
+    await wait;
+    await route.fulfill({ response });
+  }, { times: 1 });
+  await page.getByRole('button', { name: 'Easy', exact: true }).click();
+  try {
+    assert.equal(await accepted, 200);
+    await page.clock.fastForward(2000);
+    assert.equal(await due('resume').isVisible(), false, 'wait for confirmation before pausing');
+  } finally {
+    release();
+  }
+  await visible(page, '#due-rest-title', '2-minute session complete');
+  await visible(page, '#due-rest-note', '1 rating recorded');
+  await due('resume').click();
+  await ready();
+  await visible(page, '#due-timer-label', 'Timer');
+  await chooseTimer(2);
+  await page.clock.fastForward(120_000);
+  await visible(page, '#due-rest-note', '0 ratings recorded');
+  assert.deepEqual(writes, ['start', 'reviews', 'start', 'reviews']);
+});
+
+test('All due finds new cards by name without introducing them or resetting a running timer', { timeout: 25000 }, async t => {
+  const { page, origin } = await dueTestPage(t);
+  const writes = [];
+  page.on('request', request => {
+    if (request.method() === 'POST') writes.push(new URL(request.url()).pathname);
+  });
+  const due = id => page.locator('#due-' + id);
+  const card = { id: 'one', front: 'Which river flows through Vienna?', back: 'The Danube' };
+  const city = { deck_id: 'cities', deck: 'Géographie', cards: [card, { ...card, id: 'old', archived: true }] };
+  const empty = { deck_id: 'alphabet', deck: 'Alphabet', cards: [{ ...card, archived: true }] };
+  await page.clock.install({ time: new Date('2026-05-01T12:00:00Z') });
+  await page.clock.pauseAt(new Date('2026-05-01T12:00:05Z'));
+  await page.goto(origin + '/due#queue=all');
+  await visible(page, '#due-rest-title', 'Create your first deck');
+  for (const data of [empty, city]) {
+    const response = await page.request.post(origin + '/api/srs/decks', { data, headers: { origin } });
+    assert.equal(response.status(), 200);
+  }
+  await due('refresh').click();
+  await due('browse').waitFor();
+  await due('timer').click();
+  await page.locator('#due-timer-dialog [value="30"]').click();
+  await visible(page, '#due-timer-label', '30:00');
+  await page.clock.fastForward(25_000);
+  await due('browse').click();
+  const rows = due('library-list').getByRole('button');
+  await rows.first().waitFor();
+  assert.equal(await rows.count(), 2);
+  assert.match(await rows.first().textContent(), /Géographie.*0 ready · 1 new/);
+  assert.equal(await due('library').evaluate(node => node.scrollWidth <= node.clientWidth), true);
+  const position = await due('filter').boundingBox();
+  await due('filter').fill('unknown');
+  await visible(page, '#due-library-message', 'No matching decks');
+  assert.deepEqual(await due('filter').boundingBox(), position);
+  await due('filter').fill('GEO');
+  assert.equal(await rows.count(), 1);
+  await rows.first().click();
+  await due('start').waitFor();
+  await visible(page, '#due-queue-name', 'Géographie');
+  await visible(page, '#due-timer-label', '29:35');
+  assert.deepEqual(writes, []);
+  await due('start').click();
+  await visible(page, '#due-question', card.front);
+  assert.deepEqual(writes, ['/api/srs/due/start']);
+});
+
+test('Due Today card editor and rating correction survive lost confirmations without duplicating a write', { timeout: 35000 }, async t => {
+  const now = Date.parse('2026-07-09T12:00:00Z');
+  const { page, browser, origin, clock } = await dueTestPage(t, now);
+  const decks = '/api/srs/decks';
+  const corrections = '/api/srs/due/corrections';
+  const loseConfirmation = new Set([decks, corrections]);
+  const posts = [];
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.route('**/*', async route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (url.origin !== origin) return route.abort();
+    if (request.method() === 'POST') {
+      posts.push({ path: url.pathname, body: request.postData() });
+      if (loseConfirmation.delete(url.pathname)) {
+        const saved = await route.fetch();
+        assert.equal(saved.status(), 200);
+        return route.abort('failed');
+      }
+    }
+    return route.continue();
+  });
+  const due = id => page.locator('#due-' + id);
+  const button = name => page.getByRole('button', { name, exact: true });
+  const idle = () => page.locator('#due-add:enabled').waitFor();
+  const bodies = path => posts.filter(post => post.path === path).map(post => post.body);
+  const queue = async () => (await page.request.get(origin + '/api/srs/due?source=all')).json();
+  await page.goto(origin + '/due#queue=all');
+  await visible(page, '#due-rest-note', 'Add a card or import a deck');
+  assert.equal(await due('start').isVisible(), false);
+  await button('Add card').click();
+  assert.equal(await due('target').locator('option').count(), 1, 'the sample is read-only');
+  await due('name').fill('Sums');
+  await due('front').fill('<script>document.body.remove()</script>');
+  await due('back').fill('13');
+  await button('Save card').click();
+  await visible(page, '#due-editor [role=status]', 'Enter a visible question');
+  assert.equal(posts.length, 0);
+  await due('front').fill('What is **5 + 8**?');
+  await page.locator('#due-preview summary').click();
+  await visible(page, '#due-preview-front strong', '5 + 8');
+  await visible(page, '#due-preview-back', '13');
+  assert.ok(await due('editor').evaluate(node => node.scrollWidth <= node.clientWidth));
+  assert.ok(await button('Save card').evaluate(node => node.getBoundingClientRect().bottom <= innerHeight));
+  await button('Save card').click();
+  await button('Retry save').waitFor();
+  assert.equal(await due('front').isEnabled(), false);
+  await button('Retry save').click();
+  await visible(page, '#due-status', '1 new available');
+  assert.equal(bodies(decks).length, 2);
+  assert.equal(bodies(decks)[0], bodies(decks)[1]);
+  const id = JSON.parse(bodies(decks)[0]).deck_id;
+  assert.equal(await due('deck').inputValue(), id);
+  await page.reload();
+  await visible(page, '#due-status', '1 new available');
+  assert.equal(await due('deck').inputValue(), id);
+  assert.equal((await queue()).card, null, 'All due cannot introduce a new card');
+  await due('start').click();
+  await visible(page, '#due-question strong', '5 + 8');
+  await due('draft').fill('Local first draft');
+  await due('reveal').click();
+  await button('Add card').click();
+  assert.equal(await due('target').inputValue(), id);
+  assert.equal(await due('name').isVisible(), false);
+  await due('front').fill('What is 6 + 8?');
+  await due('back').fill('14');
+  await button('Save card').click();
+  await visible(page, '#due-status', '1 ready now. 1 new available');
+  assert.equal(await due('draft').inputValue(), 'Local first draft');
+  await visible(page, '#due-answer', '13');
+  await button('Easy').click();
+  await visible(page, '#due-question', '6 + 8');
+  await due('draft').fill('Local second draft');
+  await due('reveal').click();
+  await writeFile(clock, String(now + 30_000));
+  await button('Change last rating').click();
+  await visible(page, '#due-previous-question strong', '5 + 8');
+  assert.equal(await due('replacement').locator('[value=easy]').count(), 0);
+  await due('replacement').selectOption('wrong');
+  await button('Save change').click();
+  await button('Retry change').click();
+  await visible(page, '#due-change-status', 'Rating changed');
+  await idle();
+  assert.equal(bodies(corrections).length, 2);
+  assert.equal(bodies(corrections)[0], bodies(corrections)[1]);
+  assert.equal(await due('change').isVisible(), false);
+  await visible(page, '#due-count', '1 rated');
+  assert.equal(await due('draft').inputValue(), 'Local second draft');
+  await visible(page, '#due-answer', '14');
+  assert.equal(Date.parse((await queue()).next_due_at), now + 60_000);
+  assert.equal(posts.some(post => post.body.includes('Local ')), false);
+
+  await due('deck').selectOption({ label: 'All due · saved decks' });
+  await visible(page, '#due-from', 'Sums');
+  await visible(page, '#due-status', 'Reviews only across saved decks');
+  assert.equal(await due('pace').isVisible(), false);
+  assert.equal(await due('draft').inputValue(), 'Local second draft');
+  await visible(page, '#due-answer', '14');
+  await due('deck').selectOption('');
+  await visible(page, '#due-status', 'Your answer is still here');
+  assert.equal(await button('Medium').isEnabled(), false);
+  await due('deck').selectOption({ label: 'All due · saved decks' });
+  await idle();
+  assert.equal(await due('draft').inputValue(), 'Local second draft');
+  assert.equal(await button('Medium').isEnabled(), true);
+  assert.equal(await page.evaluate(() => JSON.stringify(history.state).includes('Local ')), false);
+  await page.reload();
+  await visible(page, '#due-from', 'Sums');
+  assert.equal(await due('draft').inputValue(), '');
+  assert.equal(await due('answer').isVisible(), false);
+  await due('reveal').click();
+  await button('Easy').click();
+  await visible(page, '#due-rest-note', 'Choose a deck to learn new cards');
+  assert.equal(await due('early').isVisible(), false);
+  assert.equal(await due('start').isVisible(), false);
+  await button('Study stats').click();
+  await visible(page, '#due-forecast', '0 ready now · 1 more scheduled');
+  await page.keyboard.press('Escape');
+  assert.equal(bodies('/api/srs/due/start').length, 2);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+
+  // A different device grades the next due card while this tab still offers a correction.
+  await writeFile(clock, String(now + 61_000));
+  const other = await browser.newPage({ serviceWorkers: 'block' });
+  other.setDefaultTimeout(4000);
+  await other.route('**/*', route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
+  await other.goto(origin + '/due#queue=all');
+  await visible(other, '#due-question', '5 + 8');
+  await other.locator('#due-reveal').click();
+  await other.getByRole('button', { name: 'Medium', exact: true }).click();
+  await visible(other, '#due-count', '1 rated');
+  const latest = await queue();
+  await page.bringToFront();
+  await button('Change last rating').click();
+  await visible(page, '#due-previous-question', '6 + 8');
+  await due('replacement').selectOption('wrong');
+  await button('Save change').click();
+  await visible(page, '#due-correction [role=status]', 'can no longer be changed');
+  await button('Close').click();
+  await visible(page, '#due-change-status', 'Rating unchanged');
+  await idle();
+  assert.equal(await due('change').isVisible(), false);
+  assert.deepEqual(await queue(), latest);
+  assert.deepEqual(errors, []);
+});
+
 test('Due Today renders fenced code with explicit language only and confines long lines on phones', { timeout: 40000 }, async () => {
   const module = process.env.FLASH_ME_PLAYWRIGHT_MODULE;
   const executable = process.env.FLASH_ME_CHROME;
@@ -828,6 +1215,46 @@ test('private preview lands on Due Today and keeps Cram a separate path', { time
       buffer: Buffer.from(JSON.stringify(fixture)) });
     await visible(page, '#due-import-status', 'Server deck saved.');
     assert.equal(await page.getByLabel('Study deck').inputValue(), fixture.deck_id);
+    await newCard.click();
+    await visible(page, '#due-question', fixture.cards[0].front);
+
+    const manifestUrl = await page.locator('link[rel=manifest]').getAttribute('href');
+    const response = await context.request.get(previewUrl + manifestUrl);
+    assert.equal(response.status(), 200);
+    assert.match(response.headers()['content-type'], /application\/manifest\+json/);
+    const manifest = await response.json();
+    assert.equal(manifest.display, 'standalone');
+    assert.equal(manifest.start_url, '/due#queue=all');
+    assert.equal(JSON.stringify(manifest).includes(fixture.deck_id), false);
+    const icons = await page.evaluate(async icons => {
+      const apple = document.querySelector('link[rel=apple-touch-icon]').href;
+      return Promise.all([apple, ...icons].map(async url => {
+        const image = new Image();
+        image.src = url;
+        await image.decode();
+        return image.naturalWidth + 'x' + image.naturalHeight;
+      }));
+    }, manifest.icons.map(icon => icon.src));
+    assert.deepEqual(icons, ['180x180', ...manifest.icons.map(icon => icon.sizes)]);
+
+    const launch = await context.newPage();
+    launch.setDefaultTimeout(3500);
+    const writes = [];
+    launch.on('request', request => { if (request.method() === 'POST') writes.push(request.url()); });
+    await launch.goto(previewUrl + manifest.start_url);
+    await visible(launch, '#due-from', fixture.deck);
+    await visible(launch, '#due-question', fixture.cards[0].front);
+    assert.equal(await launch.locator('#due-answer').isVisible(), false);
+    await launch.addInitScript(() => Object.defineProperty(navigator, 'standalone', { value: true }));
+    await launch.goto(previewUrl + '/study');
+    await launch.goto(previewUrl + '/due');
+    await visible(launch, '#due-from', fixture.deck);
+    await launch.goto(previewUrl + '/study');
+    await launch.goto(previewUrl + '/due#deck=' + fixture.deck_id);
+    await visible(launch, '#due-question', fixture.cards[0].front);
+    assert.equal(await launch.locator('#due-deck').inputValue(), fixture.deck_id, 'explicit deck links win over the launch default');
+    assert.deepEqual(writes, [], 'launching the app does not introduce or rate cards');
+    await launch.close();
 
     await page.getByRole('link', { name: 'Back to Cram', exact: true }).click();
     await page.waitForURL(previewUrl + '/index.html');
@@ -844,6 +1271,7 @@ test('private preview lands on Due Today and keeps Cram a separate path', { time
     assert.equal((await localPage.goto(localUrl + '/')).status(), 200);
     assert.equal(localPage.url(), localUrl + '/');
     await localPage.getByRole('button', { name: '+ Import', exact: true }).waitFor();
+    assert.equal((await ungated.request.get(localUrl + manifestUrl)).status(), 404);
   } finally {
     try { await browser?.close(); }
     finally {
@@ -1118,7 +1546,8 @@ test('Due Today continues an active session, offers an early retry, and then wai
       if (request.method() === 'POST') posts.push(new URL(request.url()).pathname);
     });
     page.setDefaultTimeout(3500);
-    await page.clock.install({ time: new Date(time) });
+    await page.clock.install({ time: new Date(time - 60_000) });
+    await page.clock.pauseAt(new Date(time));
     await page.goto(origin + '/due');
     await page.getByLabel('Study deck').selectOption(fixture.deck_id);
     const beginStudy = page.getByRole('button', { name: /Start (studying|one new card)/ });
@@ -1176,11 +1605,19 @@ test('Due Today continues an active session, offers an early retry, and then wai
     await grade('Easy');
     await card(2);
     await grade('Wrong');
-    await card(2); // No remaining new or ready cards: allow one early retry.
+    const early = page.getByRole('button', { name: 'Retry early', exact: true });
+    await early.waitFor();
+    await visible(page, '#due-countdown', 'Next review in');
+    assert.equal(await show.isVisible(), false, 'a miss is not automatically presented again');
+    assert.equal(await page.locator('#due-question').isVisible(), false);
+    assert.equal((await queue()).due_now, 0);
+    await early.click();
+    await card(2);
     await visible(page, '#due-status', 'Retrying a missed card early.');
     assert.equal((await queue()).learn_ahead, true);
     await grade('Wrong');
     await visible(page, '#due-status', 'Next review:');
+    assert.equal(await early.isVisible(), false, 'a second miss waits for the scheduled time');
     const waiting = await queue();
     assert.equal(waiting.card, null);
     assert.equal(waiting.new_remaining, 0);
@@ -1277,6 +1714,7 @@ test('Due Today never carries an earlier reveal into a same-card retry graded on
     assert.equal(await parkedDraft.isVisible(), false);
     await b.getByRole('button', { name: 'Show answer', exact: true }).click();
     await b.getByRole('button', { name: 'Wrong', exact: true }).click();
+    await b.getByRole('button', { name: 'Retry early', exact: true }).click();
     await visible(b, '#due-status', 'Retrying a missed card early.');
     assert.equal((await (await second.request.get(path)).json()).card.id, 'only', 'server offers the same card again');
     const observed = a.waitForResponse(response => response.url() === path && response.request().method() === 'GET');
@@ -1289,6 +1727,10 @@ test('Due Today never carries an earlier reveal into a same-card retry graded on
     assert.equal(await draft.inputValue(), 'Draft from the earlier attempt.');
     assert.equal(await easy.isEnabled(), false, 'an old reveal cannot grade the replacement attempt');
     await a.getByRole('button', { name: 'Refresh due cards', exact: true }).click();
+    const offer = a.getByRole('button', { name: 'Retry early', exact: true });
+    await offer.waitFor();
+    assert.equal(await show.isVisible(), false, 'choosing an early retry in one tab does not open it in another');
+    await offer.click();
     await show.waitFor();
     assert.equal(await easy.isVisible(), false, 'a fresh reveal is required');
     assert.equal(await draft.inputValue(), '');
@@ -1300,7 +1742,8 @@ test('Due Today never carries an earlier reveal into a same-card retry graded on
     const parkedShow = parked.getByRole('button', { name: 'Show answer', exact: true });
     assert.equal(await parkedShow.isEnabled(), false);
     await parked.getByRole('button', { name: 'Refresh due cards', exact: true }).click();
-    await parked.waitForFunction(() => !document.getElementById('due-reveal').disabled);
+    await parked.getByRole('button', { name: 'Retry early', exact: true }).click();
+    await parkedShow.waitFor();
     assert.equal(await parkedShow.isEnabled(), true);
     assert.equal(await parkedDraft.inputValue(), '');
   } finally {

@@ -96,7 +96,15 @@ export function registerWebRoutes(app: FastifyInstance, { studyEnabled, privateP
         { path: '/study.js', asset: 'study.js', type: js },
         { path: '/study-deck.js', asset: 'study-deck.js', type: js },
         { path: '/due', asset: 'due.html', type: html },
+        { path: '/miniflash.webmanifest', asset: 'miniflash.webmanifest', type: 'application/manifest+json' },
+        { path: '/miniflash.svg', asset: 'miniflash.svg', type: 'image/svg+xml' },
+        ...[180, 192, 512].map(size => ({
+          path: `/miniflash-${size}.png`, asset: `miniflash-${size}.png`, type: 'image/png',
+        })),
         { path: '/due.js', asset: 'due.js', type: js },
+        { path: '/due-pacing.js', asset: 'due-pacing.js', type: js },
+        { path: '/due-timer.js', asset: 'due-timer.js', type: js },
+        { path: '/due-dialogs.js', asset: 'due-dialogs.js', type: js },
         { path: '/due-answer-feedback.js', asset: 'due-answer-feedback.js', type: js });
     }
     for (const { path, asset, type } of routes) {

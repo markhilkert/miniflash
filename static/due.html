@@ -2,34 +2,83 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f6f5ee">
+  <meta name="apple-mobile-web-app-title" content="MiniFlash">
+  <link rel="manifest" href="/miniflash.webmanifest" crossorigin="use-credentials">
+  <link rel="icon" href="/miniflash.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/miniflash-180.png" sizes="180x180">
   <title>Due Today · MiniFlash</title>
   <link rel="stylesheet" href="/style.css">
 </head>
-<body>
+<body class="due-page">
   <div class="shell">
-    <header><a class="brand" href="/">✳ <span>MiniFlash</span></a><a href="/study">Server study</a><a href="/index.html">Back to Cram</a></header>
+    <header><a class="brand" href="/">✳ <span>MiniFlash</span></a><nav><a href="/study">Server study</a><a href="/index.html">Back to Cram</a></nav></header>
     <main class="server-study due-study">
-      <div class="eyebrow">SPACED REPETITION</div>
-      <h1>Due Today</h1>
-      <p class="due-intro">Review what’s ready, or start studying new cards. Cram is separate and doesn’t change this schedule.</p>
-      <div class="server-study-decks">
-        <label for="due-deck">Study deck</label>
-        <select id="due-deck" disabled><option value="">Bundled Ruby sample</option></select>
-        <button type="button" id="due-tutorial-queue" class="small" aria-pressed="false" hidden>All tutorials</button>
-        <button type="button" id="due-import" class="small" disabled>Import deck</button>
-        <input type="file" id="due-import-file" accept=".json,application/json" hidden>
+      <div class="due-title">
+        <div>
+          <div class="eyebrow">SPACED REPETITION</div>
+          <h1>Due Today</h1>
+        </div>
+        <div class="due-title-tools">
+          <button type="button" id="due-timer" class="small" aria-haspopup="dialog" aria-label="Study timer" aria-describedby="due-timer-label" disabled>
+            <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+              <circle cx="10" cy="10" r="8"/><path d="M10 5v5l3 2" stroke-linecap="round"/>
+            </svg>
+            <span id="due-timer-label" role="timer">Timer</span>
+          </button>
+          <button type="button" id="due-stats" class="small" aria-haspopup="dialog" disabled>Study stats</button>
+        </div>
       </div>
+      <details id="due-options" open>
+        <summary id="due-options-toggle" hidden>
+          <span id="due-queue-name"></span>
+          <span>Study options</span>
+        </summary>
+        <div class="server-study-decks">
+          <div class="due-field">
+            <label for="due-deck">Study deck</label>
+            <select id="due-deck" disabled><option value="">Bundled Ruby sample</option></select>
+          </div>
+          <button type="button" id="due-tutorial-queue" class="small" aria-pressed="false" hidden>All tutorials</button>
+          <div class="due-field" id="due-pace-field">
+            <label for="due-pace">New cards</label>
+            <select id="due-pace" disabled>
+              <option value="0">Reviews only</option>
+              <option value="1">1 at a time</option>
+              <option value="5" selected>5 at a time</option>
+              <option value="10">10 at a time</option>
+              <option value="Infinity">Unlimited</option>
+            </select>
+          </div>
+          <div class="due-library-actions">
+            <button type="button" id="due-add" class="small" aria-haspopup="dialog" disabled>Add card</button>
+            <button type="button" id="due-import" class="small" disabled>Import deck</button>
+          </div>
+          <input type="file" id="due-import-file" accept=".json,application/json" hidden>
+        </div>
+      </details>
       <p id="due-import-status" role="status"></p>
       <p id="due-catalog-status" role="status"></p>
-      <p id="due-status" role="status" tabindex="-1">Loading due cards…</p>
+      <div class="due-progress">
+        <p id="due-status" role="status" tabindex="-1">Loading due cards…</p>
+        <span id="due-count" hidden></span>
+        <button type="button" id="due-change" class="quiet" aria-haspopup="dialog" hidden>Change last rating</button>
+      </div>
+      <p id="due-change-status" role="status"></p>
+      <div id="due-rest" hidden>
+        <h2 id="due-rest-title"></h2>
+        <p id="due-rest-note"></p>
+        <p id="due-countdown" role="timer" hidden></p>
+      </div>
       <section class="card" id="due-card" aria-label="Study card" hidden>
+        <div id="due-from" hidden></div>
         <div class="eyebrow">QUESTION</div>
         <div class="content" id="due-question"></div>
         <div class="due-draft">
           <label for="due-draft">Your answer</label>
           <span id="due-draft-hint">Optional. Stays in this tab.</span>
-          <textarea id="due-draft" rows="4" aria-describedby="due-draft-hint" autocomplete="off" spellcheck="false"></textarea>
+          <textarea id="due-draft" rows="2" aria-describedby="due-draft-hint" autocomplete="off" spellcheck="false"></textarea>
         </div>
         <div id="due-answer-panel" hidden>
           <div class="answer-rule"></div>
@@ -44,25 +93,138 @@
       </section>
       <a id="due-tutorial-return" class="small" hidden></a>
       <div class="actions server-study-actions">
-        <button type="button" id="due-reveal" class="primary" hidden>Show answer</button>
-        <button type="button" class="rating" data-due-rating="wrong" hidden>Wrong</button>
-        <button type="button" class="rating" data-due-rating="hard" hidden>Hard</button>
-        <button type="button" class="rating" data-due-rating="medium" hidden>Medium</button>
-        <button type="button" class="rating" data-due-rating="easy" hidden>Easy</button>
+        <button type="button" id="due-reveal" class="primary" aria-keyshortcuts="Space" hidden>Show answer <kbd aria-hidden="true">Space</kbd></button>
+        <button type="button" class="rating" data-due-rating="wrong" aria-keyshortcuts="1" aria-label="Wrong" aria-describedby="due-wrong" hidden>
+          Wrong <kbd aria-hidden="true">1</kbd><span id="due-wrong">Missed <small></small></span>
+        </button>
+        <button type="button" class="rating" data-due-rating="hard" aria-keyshortcuts="2" aria-label="Hard" aria-describedby="due-hard" hidden>
+          Hard <kbd aria-hidden="true">2</kbd><span id="due-hard">Correct with effort <small></small></span>
+        </button>
+        <button type="button" class="rating" data-due-rating="medium" aria-keyshortcuts="3" aria-label="Medium" aria-describedby="due-medium" hidden>
+          Medium <kbd aria-hidden="true">3</kbd><span id="due-medium">Correct <small></small></span>
+        </button>
+        <button type="button" class="rating" data-due-rating="easy" aria-keyshortcuts="4" aria-label="Easy" aria-describedby="due-easy" hidden>
+          Easy <kbd aria-hidden="true">4</kbd><span id="due-easy">Effortless <small></small></span>
+        </button>
         <button type="button" id="due-start" class="primary" hidden>Start studying</button>
+        <button type="button" id="due-browse" class="primary" aria-haspopup="dialog" hidden>Browse decks</button>
+        <button type="button" id="due-early" class="small" hidden>Retry early</button>
         <button type="button" id="due-retry" class="primary" hidden>Retry rating</button>
         <button type="button" id="due-refresh" class="small" hidden>Refresh due cards</button>
       </div>
+      <p id="due-time-note" role="status" hidden>Time’s up. Finish this card when you’re ready. Your session will pause after you rate it.</p>
       <details id="due-grade-help" hidden>
         <summary>How to rate</summary>
-        <p id="due-grade-guide"><strong>Wrong:</strong> you missed it, or recognized it only after seeing the answer. <strong>Hard:</strong> you recalled it correctly, with effort. <strong>Medium:</strong> ordinary recall. <strong>Easy:</strong> immediate recall.</p>
+        <p id="due-grade-guide">Choose <strong>Wrong</strong> if you missed it or recognized it only after seeing the answer. Choose <strong>Hard</strong> if you recalled it correctly, with effort. Use <strong>Medium</strong> for ordinary recall and <strong>Easy</strong> for an effortless answer you already know well. Times estimate the next review if you rate now.</p>
       </details>
       <div class="due-session-controls">
         <button type="button" id="due-stop" class="quiet">Stop session</button>
+        <button type="button" id="due-repeat" class="small" hidden></button>
         <button type="button" id="due-resume" class="primary" hidden>Resume session</button>
       </div>
+      <p class="due-storage">Due Today saves cards and ratings on this server. Cram keeps a separate library in your browser.</p>
     </main>
   </div>
+  <dialog id="due-timer-dialog" class="due-dialog" aria-labelledby="due-timer-title">
+    <form method="dialog">
+      <div class="due-title">
+        <h2 id="due-timer-title">Study timer</h2>
+        <button class="small" value="close" autofocus>Close</button>
+      </div>
+      <p id="due-timer-current" role="timer" hidden></p>
+      <p>Choose how long to study. The timer follows you across decks and pauses when you leave the tab or stop the session.</p>
+      <div class="due-time-options">
+        <button value="2">Quick review <strong>2 min</strong></button>
+        <button value="30">Focus session <strong>30 min</strong></button>
+      </div>
+      <p>When time runs out, finish your current card before taking a break. The timer never rates a card.</p>
+      <button id="due-timer-off" class="quiet" value="0" hidden>Turn off timer</button>
+    </form>
+  </dialog>
+  <dialog id="due-library" class="due-dialog" aria-labelledby="due-library-title">
+    <div class="due-title">
+      <h2 id="due-library-title">Saved decks</h2>
+      <button type="button" class="small" autofocus>Close</button>
+    </div>
+    <label for="due-filter">Find a deck</label>
+    <input id="due-filter" type="search" autocomplete="off" spellcheck="false" placeholder="Search by name">
+    <p id="due-library-message" role="status"></p>
+    <ul id="due-library-list"></ul>
+    <p id="due-library-limit" hidden>Tutorial decks share one daily limit for new cards. It resets at 00:00 UTC.</p>
+  </dialog>
+  <dialog id="due-editor" class="due-dialog" aria-labelledby="due-editor-title">
+    <form autocomplete="off">
+      <h2 id="due-editor-title">Add card</h2>
+      <p>Save a Markdown card on this server.</p>
+      <fieldset>
+        <label id="due-target-field">Save to
+          <select id="due-target"></select>
+        </label>
+        <label id="due-name-field">New deck name
+          <input id="due-name" maxlength="160" required>
+        </label>
+        <label>Question
+          <textarea id="due-front" rows="2" required placeholder="Ask one specific question."></textarea>
+        </label>
+        <label>Answer
+          <textarea id="due-back" rows="2" required placeholder="Write the answer you want to recall."></textarea>
+        </label>
+        <details id="due-preview">
+          <summary>Preview card</summary>
+          <div class="content" id="due-preview-front"></div>
+          <div class="content" id="due-preview-back"></div>
+        </details>
+      </fieldset>
+      <p role="status"></p>
+      <div class="dialog-actions">
+        <button type="button" class="quiet">Cancel</button>
+        <button type="submit" class="primary">Save card</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="due-correction" class="due-dialog" aria-labelledby="due-correction-title">
+    <form>
+      <h2 id="due-correction-title">Change last rating</h2>
+      <p id="due-original"></p>
+      <div id="due-previous-question" class="content"></div>
+      <fieldset>
+        <label>Correct rating
+          <select id="due-replacement" required></select>
+        </label>
+      </fieldset>
+      <p>You can change this rating once. The schedule will use the original review time.</p>
+      <p role="status"></p>
+      <div class="dialog-actions">
+        <button type="button" class="quiet">Cancel</button>
+        <button type="submit" class="primary">Save change</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="due-stats-dialog" aria-labelledby="due-stats-title">
+    <form method="dialog">
+      <div class="due-title">
+        <h2 id="due-stats-title">Study stats</h2>
+        <button class="small" autofocus>Close</button>
+      </div>
+      <p id="due-stats-deck"></p>
+      <p id="due-stats-status" role="status"></p>
+      <div id="due-stats-data" hidden>
+        <h3>Delayed recall</h3>
+        <p id="due-recall"></p>
+        <p id="due-recall-detail"></p>
+        <h3>How well did FSRS predict recall?</h3>
+        <div id="due-comparison" hidden>
+          <label>Your recall <progress id="due-observed" max="1"></progress><span></span></label>
+          <label>FSRS estimate <progress id="due-predicted" max="1"></progress><span></span></label>
+        </div>
+        <p id="due-comparison-note"></p>
+        <h3>Next seven days</h3>
+        <p id="due-forecast"></p>
+        <ol id="due-days" aria-label="Scheduled reviews by 24-hour period"></ol>
+        <p>Day 1 covers the next 24 hours. Each active card counts once. New cards and repeat attempts can add more.</p>
+      </div>
+    </form>
+  </dialog>
   <script src="/vendor/marked.js"></script>
   <script src="/vendor/highlight.js"></script>
   <script src="/vendor/purify.js"></script>

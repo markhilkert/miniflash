@@ -65,37 +65,188 @@
 .server-study-decks button{padding:9px 14px}
 .server-study #study-import-status:empty{margin:0}
 
-.server-study #due-card[hidden]{display:none}
-.server-study #due-question,.server-study #due-answer{min-width:0;margin:14px 0 24px}
+#due-link {
+  display:flex; flex-wrap:wrap; gap:4px 12px; align-items:center; justify-content:space-between;
+  margin:-14px 0 24px; padding:14px; border-radius:10px; background:var(--green);
+  color:white; font-weight:650; text-decoration:none;
+}
+#due-link span{font-size:12px;font-weight:400}
+#due-link:hover{background:#1e503d}
+#server-study-link{color:var(--green);text-underline-offset:4px}
+.due-page .shell{max-width:1000px}
+.due-page{padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+.due-page header{height:auto;min-height:78px;flex-wrap:wrap;justify-content:space-between;gap:4px 16px;padding:10px 0}
+.due-page nav{display:flex;gap:18px}
+.due-page nav a{display:inline-flex;align-items:center;min-height:44px;font-size:13px;color:var(--green);text-underline-offset:4px}
+.due-page :where(button, a, select, summary):focus-visible{outline:3px solid var(--green);outline-offset:3px}
+.due-study [tabindex="-1"]:focus-visible{outline:2px solid #739579;outline-offset:4px;border-radius:4px}
+.due-page .small{background:#e6ebdf;color:#30543f;font-size:13px;min-height:44px;padding:9px 14px;font-weight:600}
+.due-page .small:hover{background:#dbe5d5}
+.due-title,.due-progress{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.due-title-tools,#due-timer{display:flex;align-items:center;gap:8px}
+#due-timer{font-variant-numeric:tabular-nums;justify-content:center}
+#due-timer.active{background:var(--green);color:#fff}
+#due-options-toggle{display:flex;align-items:center;gap:14px;min-height:44px;margin:14px 0 0;padding:8px 12px;border-radius:9px;background:#e7ecdf;color:#30543f;font-size:13px;font-weight:600;cursor:pointer}
+#due-options-toggle::-webkit-details-marker{display:none}
+#due-options-toggle span:last-child{white-space:nowrap;font-weight:500}
+#due-options-toggle span:last-child::after{display:inline-block;content:"";width:6px;height:6px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:translateY(-2px) rotate(45deg);margin-left:9px}
+#due-options[open] #due-options-toggle span:last-child::after{transform:translateY(1px) rotate(225deg)}
+#due-queue-name{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#due-options-toggle:not([hidden]) + .server-study-decks{margin-top:8px}
+.due-study:has(#due-repeat:not([hidden])) .due-title-tools{display:none}
+#due-time-note{color:#77441e;background:#f5ead9;padding:12px 16px;border-radius:9px;line-height:1.45}
+#due-timer-dialog{max-width:420px}
+#due-timer-dialog h2,#due-library h2{margin:0}
+#due-library{max-width:470px;margin-block-start:max(18px,12dvh);max-height:calc(100dvh - max(18px,12dvh) - 18px)}
+#due-filter:focus-visible{outline:2px solid var(--green);outline-offset:2px}
+#due-library label{margin-bottom:6px}
+#due-library-list{list-style:none;margin:14px 0 0;padding:3px;max-height:50vh;overflow:auto}
+#due-library-list li+li{margin-top:8px}
+#due-library-list button{display:grid;text-align:left;gap:6px;width:100%;padding:14px;border:1px solid #ccd6c6;background:#fffef9;color:var(--ink);overflow-wrap:anywhere}
+#due-library-list button:hover{background:#e6ebdf}
+#due-library-list button:focus-visible{outline-offset:0}
+#due-library-list strong{font-size:16px;font-weight:600}
+#due-library-list span{font-size:13px;line-height:1.5;color:#455e50}
+#due-library-limit{font-size:13px;margin:12px 0 0}
+#due-timer-dialog #due-timer-current{color:var(--green);font-size:18px;font-weight:650;font-variant-numeric:tabular-nums}
+.due-time-options{display:grid;gap:10px}
+.due-time-options button{display:flex;justify-content:space-between;align-items:center;gap:6px;padding:15px;background:#fffef9;color:var(--ink);font-weight:600;border:1px solid #c5d0b9}
+.due-time-options button:hover{background:#e6ebdf}
+.due-time-options strong{color:var(--green);font-size:16px}
+#due-timer-off{width:100%;border:1px solid #abbda5}
+.due-study{padding-top:32px;min-height:0}
+.due-study h1{margin:5px 0 0}
+.due-study .eyebrow{color:#526c5a;font-size:10px}
+.due-study .card{min-height:0;padding:24px 28px;scroll-margin-top:14px}
+#due-answer-panel{scroll-margin-top:14px}
+.server-study #due-question,.server-study #due-answer{min-width:0;margin:8px 0 18px}
+.server-study #due-answer{margin-bottom:0}
+.due-study .content>:first-child{margin-top:0}
+.due-study .content>:last-child{margin-bottom:0}
 .due-study .content pre,.due-study .content pre code{white-space:pre;overflow-wrap:normal}
 .due-study .content pre{max-width:100%;overflow-x:auto}
-.due-study .due-draft{display:grid;gap:7px;margin:0 0 22px}
+.due-study .due-draft{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:baseline}
 .due-study .due-draft label{font-weight:600}
-.due-study #due-draft-hint{color:#637268;font-size:.9rem}
+.due-study #due-draft-hint{color:#55685b;font-size:13px}
 .due-study #due-draft{width:100%;box-sizing:border-box;resize:vertical;padding:11px 12px;border:1px solid #c7d1bd;border-radius:7px;background:#fffef9;color:var(--ink);font:1rem/1.5 ui-monospace,monospace}
 .due-study #due-draft:focus-visible{outline:2px solid var(--green);outline-offset:2px}
-.due-study .due-intro{color:#637268;line-height:1.65}
-.due-study .server-study-decks{padding:14px;background:#e7ecdf;border:1px solid #c5d0b9;border-radius:10px}
+.due-study .answer-rule{margin:22px 0 16px}
+.due-study .server-study-decks{align-items:flex-end;padding:14px;background:#e7ecdf;border:1px solid #c5d0b9;border-radius:12px}
+.due-field{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;min-width:0;flex:0 1 150px}
+.due-field:first-child{flex:1 1 190px}
+.due-study .server-study-decks select{width:100%;border-color:#c5d0b9;font-size:16px}
+.due-study .server-study-decks button{background:transparent;border:1px solid #abbda5}
+.due-library-actions{display:flex;flex-wrap:wrap;gap:8px}
+.due-study #due-add{background:var(--green);color:white;border-color:var(--green)}
+.due-study #due-add:hover{background:#1e503d}
+#due-from{margin:0 0 12px;color:var(--green);font-size:14px;font-weight:600;overflow-wrap:anywhere}
+#due-tutorial-queue[aria-pressed=true]{background:var(--green);color:white}
 .due-study .server-study-decks label{font-weight:600}
-.due-study .server-study-decks select{flex:1 1 120px}
 .due-study .server-study-decks button,.due-study .server-study-decks select{min-height:44px}
-.due-study #due-import-status:empty,.due-study #due-catalog-status:empty{margin:0}
-.due-study #due-status{color:#4d6255;margin:23px 0 18px;line-height:1.5}
+.due-study :is(#due-import-status,#due-catalog-status,#due-change-status):empty{margin:0}
+#due-import-status,#due-change-status{color:var(--green);overflow-wrap:anywhere;line-height:1.5}
+.due-progress{flex-wrap:wrap;margin:16px 0;gap:6px 12px;color:#4d6255;line-height:1.5;font-size:13px}
+#due-status{margin:0;flex:1 1 350px;overflow-wrap:anywhere}
+#due-count{color:var(--green);font-weight:600}
+#due-change{font-size:13px;min-height:44px;color:var(--green);text-decoration:underline;text-underline-offset:3px}
+#due-rest{text-align:center;padding:32px 18px;border-radius:15px;background:#fffef9;border:1px solid var(--line)}
+#due-rest h2{margin:0}
+#due-rest p{margin:10px auto 0;color:#4d6255;line-height:1.55;max-width:48ch}
+#due-countdown{font-weight:650;font-variant-numeric:tabular-nums}
 .due-study .actions{margin-top:20px}
-.due-study .actions button{min-height:44px}
+.due-study .actions button{min-height:48px;font-size:14px}
+.due-study .actions .rating{flex:1 1 0;padding:14px 6px;font-size:16px}
+.due-study kbd{margin-left:5px;font-size:11px;opacity:.85;vertical-align:1px}
+.due-study .rating span{display:block;margin-top:5px;font-size:12px;font-weight:400}
+.due-study .rating small{display:block;margin-top:6px;font-size:14px;font-weight:650;font-variant-numeric:tabular-nums}
 .due-study .actions [data-due-rating="wrong"]{background:#efe5db;color:#71492d}
 .due-study .actions [data-due-rating="hard"]{background:#f0eacf;color:#664c1a}
-.due-study .actions [data-due-rating="medium"]{background:#e0ebe5;color:#264c40}
-.due-study .actions [data-due-rating="easy"]{background:var(--green);color:white}
+.due-study .actions [data-due-rating="medium"]{background:var(--green);color:white}
+.due-study .actions [data-due-rating="easy"]{background:#e0ebe5;color:#264c40}
+.due-study .rating:hover{box-shadow:inset 0 0 0 2px currentColor}
 #due-grade-help{max-width:520px;margin:12px auto 0;color:#4d6255;line-height:1.55}
 #due-grade-help summary{cursor:pointer;padding:8px 0;min-height:44px}
 #due-grade-guide{margin:0 0 8px}
-.due-session-controls{text-align:center;margin-top:10px}
-.due-session-controls button{min-height:44px;padding:10px 16px}
+.due-session-controls{display:flex;justify-content:center;flex-wrap:wrap;gap:8px;margin-top:10px}
+.due-session-controls button{min-height:44px;padding:10px 16px;color:var(--green)}
+.due-session-controls .primary{color:white}
+.due-storage{margin:18px auto 0;padding-top:14px;border-top:1px solid var(--line);text-align:center;line-height:1.6;font-size:12px;color:#54695b}
+.due-dialog{max-width:550px}
+.due-dialog h2{font-size:24px;margin-top:0}
+.due-dialog p{color:#506558}
+.due-dialog p[role="status"]{color:#864519}
+.due-dialog [role="status"]:empty{margin:0}
+.due-dialog fieldset{min-width:0;margin:0;padding:0;border:0}
+.due-dialog label{margin-top:12px;color:#304d3f;font-weight:600;grid-template-columns:minmax(0,1fr)}
+.due-dialog :is(input,select,textarea){font:400 16px/1.45 system-ui,sans-serif;min-height:44px}
+.due-dialog textarea{padding:10px}
+.due-dialog button{min-height:44px}
+.due-dialog .dialog-actions{margin-top:10px;flex-wrap:wrap}
+.due-dialog .quiet{color:var(--green);font-size:14px}
+.due-dialog .content{font-size:16px;background:#fffef9;padding:14px;border:1px solid var(--line)}
+.due-dialog .content>:first-child{margin-top:0}
+.due-dialog .content>:last-child{margin-bottom:0}
+#due-editor{scroll-padding-bottom:72px}
+#due-editor .dialog-actions{position:sticky;bottom:0;padding:10px 0;background:var(--paper);border-top:1px solid var(--line)}
+#due-editor :is(input,textarea,select):focus-visible{outline:2px solid var(--green);outline-offset:2px}
+#due-previous-question{max-height:35vh;overflow:auto;border-radius:8px}
+#due-preview summary{color:var(--green);min-height:44px;padding:12px 0;cursor:pointer}
+#due-preview-front{border-radius:8px 8px 0 0}
+#due-preview-back{border-top:0;border-radius:0 0 8px 8px}
+#due-stats-dialog{max-width:510px}
+#due-stats-dialog h2{margin:0;font-size:24px}
+#due-stats-dialog h3{font-size:16px;letter-spacing:0;margin:20px 0 0;padding-top:20px;border-top:1px solid var(--line)}
+#due-stats-dialog p{color:#506558;margin:6px 0 0;font-size:13px;overflow-wrap:anywhere}
+#due-stats-dialog #due-recall,#due-stats-dialog #due-forecast{font-weight:600;font-size:17px;color:var(--green)}
+#due-comparison label{grid-template-columns:98px minmax(0,1fr) 40px;margin:10px 0;align-items:center;font-size:13px}
+#due-comparison span{text-align:right;font-weight:600;font-variant-numeric:tabular-nums}
+#due-comparison progress{width:100%;height:14px;accent-color:var(--green)}
+#due-comparison #due-predicted{accent-color:#786142}
+#due-days{list-style:none;display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:5px;padding:0}
+#due-days li{display:grid;grid-template-rows:auto 80px auto;gap:6px;text-align:center;font-size:12px;font-variant-numeric:tabular-nums}
+#due-days span{background:#48805d;border-radius:4px 4px 0 0;align-self:end;border-bottom:1px solid #a3b5a8}
+#due-days small{font-size:11px}
 @media(max-width:650px){
-  .due-study .card{min-height:0;padding:24px 20px}
+  .due-page header{min-height:64px}
+  .due-page nav{gap:12px}
+  .due-page nav a{font-size:12px}
+  .due-study{padding:20px 0}
+  .due-title-tools .small{padding:9px 10px}
+  .due-study .card{padding:20px 16px}
   .due-study .actions{gap:8px;margin-top:12px}
-  .due-study .server-study-decks{margin-top:16px}
+  .due-study .actions .rating{flex-basis:40%;padding:10px 4px}
+  .due-study .server-study-decks{margin-top:14px;padding:10px}
+  .due-field:first-child{flex-basis:100%}
+  .due-field{flex:1 1 130px}
+  .due-study .server-study-decks button{padding:9px}
+  .due-library-actions{flex:auto}
+  .due-library-actions button{flex:1 1 auto}
+  .due-dialog{padding:18px}
+  #due-editor{padding:18px 18px 6px}
+  #due-editor h2{margin-bottom:6px}
+  #due-editor label{margin-top:10px;gap:5px}
+  #due-editor p{margin:6px 0;line-height:1.4}
+  #due-editor .dialog-actions{margin-top:0}
+  .due-progress:has(#due-change:not([hidden])){margin-bottom:6px;row-gap:0}
+  #due-change{margin-left:auto}
+  .due-progress{margin:12px 0}
+  .due-study .rating :is(span,small){margin-top:3px}
+  #due-stats-dialog{padding:18px}
+}
+@media(pointer:coarse){.due-study kbd{display:none}}
+@media(max-width:375px){
+  .due-title,.due-title-tools{gap:5px}
+  .due-title-tools .small{padding:9px 8px}
+  #due-timer svg{display:none}
+  .due-title h1{font-size:27px}
+}
+@media(max-width:360px){
+  .due-page .brand{font-size:22px;gap:4px}
+  .due-page header{gap:4px}
+  .due-page nav{gap:8px}
+  .due-page nav a{font-size:11px}
+  .due-study .eyebrow{letter-spacing:1.2px}
+  #due-days small{font-size:10px}
 }
 @media (max-width: 650px) {
   .study-top > div:first-child { min-width: 0; }
